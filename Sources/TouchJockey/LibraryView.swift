@@ -97,7 +97,7 @@ struct LibraryView: View {
                     .frame(maxWidth: 150)
                 }
                 .tjButton(TJ.mint, filled: lib.tagFilter != nil)
-                .tip("**Tags**: short labels on tracks, such as where they fit in a night (**Warm-up**, **Peak**) or whether they have a **Vocal**.\n\nClick to show only the tracks with one tag, within the list you're viewing.\n\nTo tag a track, **right-click** it and choose **Tags**.")
+                .tip("**Tags**: short labels on tracks, such as where they fit in a night (**Warm-up**, **Peak**) or whether they have a **Vocal**.\n\nClick to show only the tracks with one tag, within the list you're viewing.\n\nTo tag a track, **right-click** it and choose **Tags**, or click **Tag** on the deck it's loaded on.")
             }
             Spacer()
             Text(status).font(.tj(11)).foregroundColor(TJ.mute).lineLimit(1)
@@ -348,7 +348,7 @@ struct LibraryView: View {
         items += lib.crates.allTags.map { tag in
             PopMenu.Item(title: "\(tag) (\(lib.crates.count(tag: tag)))", checked: lib.tagFilter == tag) { lib.tagFilter = tag }
         }
-        items += [.separator, PopMenu.Item(title: "Right-click a track to tag it")]
+        items += [.separator, PopMenu.Item(title: "Right-click a track, or click Tag on a deck, to tag it")]
         PopMenu.show(items)
     }
 
@@ -435,6 +435,45 @@ struct LibraryView: View {
     private func duration(_ s: Double) -> String {
         guard s > 0 else { return "" }
         return String(format: "%d:%02d", Int(s) / 60, Int(s) % 60)
+    }
+}
+
+// MARK: - Tagging a deck's track
+
+/// The tags of the track on a deck, as a button on its card: click to add or remove a tag
+/// without finding the track in the library.
+struct DeckTagButton: View {
+    @EnvironmentObject var lib: LibraryModel
+    let path: String
+    let color: Color
+    @State private var prompt: NamePrompt?
+
+    var body: some View {
+        let tags = lib.crates.tags(of: path)
+        Button { menu() } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "tag").font(.tj(10, weight: .semibold))
+                Text(tags.isEmpty ? "Tag" : tags.joined(separator: " · ")).lineLimit(1)
+                Image(systemName: "chevron.down").font(.tj(8.5, weight: .bold))
+            }
+            .frame(maxWidth: 170)
+        }
+        .tjButton(color, filled: !tags.isEmpty)
+        .tip("**Tags** for this track, such as **Warm-up**, **Peak** or **Vocal**. Click to add or remove one.\n\nThe library's **Tags** button shows only the tracks with a tag.")
+        .sheet(item: $prompt) { p in NamePromptView(prompt: p) }
+    }
+
+    private func menu() {
+        var items = lib.crates.allTags.map { tag in
+            PopMenu.Item(title: tag, checked: lib.crates.has(path, tag: tag)) { lib.editCrates { $0.toggleTag(path, tag) } }
+        }
+        if !items.isEmpty { items.append(.separator) }
+        items.append(PopMenu.Item(title: "New tag…") {
+            prompt = NamePrompt(title: "New tag", action: "Add", placeholder: "Melodic") { name in
+                lib.editCrates { $0.tag(path, name) }
+            }
+        })
+        PopMenu.show(items)
     }
 }
 

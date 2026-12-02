@@ -724,6 +724,7 @@ struct ContentView: View {
                     Text(d.title.isEmpty ? "No track" : d.title).font(.tj(14, weight: .semibold)).lineLimit(1)
                     Text((d.artist.isEmpty ? "" : d.artist + " · ") + meta(d)).font(.tj(12)).foregroundColor(TJ.mute).monospacedDigit()
                 }
+                if let path = m.loadedPaths[i] { DeckTagButton(path: path, color: TJ.deck(i)) }
                 Spacer(minLength: 150)   // room for the role label in the corner
             }
             DeckPosition(mix: m.mix, deck: i, color: TJ.deck(i))
