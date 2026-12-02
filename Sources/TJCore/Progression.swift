@@ -70,8 +70,9 @@ public struct GameLevel: Equatable {
         return [
             GameLevel(number: 0, title: "The basics", guideChapter: "03-beats-bars-phrases",
                       ladder: SkillLadder(), assists: helpers, goal: Goal(handoffs: 0, ownFittingPick: false),
-                      intro: "Dance music is built from **beats**, **bars** of 4 beats, and **phrases** of 8 bars. Tracks change on phrase lines, and that's where DJs mix.",
-                      steps: [step("Load a track: double-click one in the library", .trackLoaded),
+                      intro: "First, watch one. **Auto** DJs by itself: it picks a track that blends and mixes it in, the highs first, then the mids, then the bass on a downbeat.\n\nDance music is built from **beats**, **bars** of 4 beats, and **phrases** of 8 bars. Tracks change on phrase lines, and that's where DJs mix.",
+                      steps: [step("Press **Auto** and watch it mix one track into the next. Then press **Auto** again to take over", .autoWatched),
+                              step("Load a track: double-click one in the library", .trackLoaded),
                               step("Press **Space** to play it", .playing),
                               step("Count along through a whole **phrase**, 8 bars of 4 beats, from one phrase line to the next", .phraseHeard),
                               step("Load a second track: double-click another one", .nextLoaded),

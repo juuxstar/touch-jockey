@@ -37,6 +37,8 @@ description: How to build, run and test Touch Jockey on this Mac (Command Line T
   - Load tracks from `~/Music/serenity` with `mix.load(url:into:)`, and drive
     `RunLoop.main`.
   - See `scripts/mixer_test.sh`, and run it after engine changes.
+  - `scripts/auto_test.sh` checks Auto's handoff (`AutoBlend`): the plan, the bass flick on the
+    downbeat, and the handoff finishing by itself. About 20 s.
 - **Beat analysis:** run `build/tj-analyze <files…>` on known tracks. Levels is 126 BPM,
   Cola 122. To check a beat phase, compare the first-beat time against the kick onsets.
 - **WebSocket protocol:** `scripts/drive.py` speaks the phone protocol (standard

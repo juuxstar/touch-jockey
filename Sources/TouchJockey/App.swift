@@ -647,6 +647,11 @@ struct ContentView: View {
                 Text(m.status).font(.tj(11)).foregroundColor(TJ.mute).lineLimit(1)
                 Spacer()
                 connectedIndicator
+                Button { m.setAuto(!m.autoOn) } label: { Label("Auto", systemImage: "wand.and.stars") }
+                    .tjButton(TJ.mint, filled: m.autoOn)
+                    .tip(m.autoOn
+                         ? "**Auto is on**: Touch Jockey picks the next track and mixes it in by itself.\n\nClick to take over again. The music keeps playing."
+                         : "**Auto**: let Touch Jockey DJ by itself, for when you'd rather listen.\n\nIt picks tracks that blend (from the crate or tag you're showing, or your whole library) and mixes each one in four phrases before the end. Its handoffs don't count towards levels.\n\nIt stays on until you click it again, even if you stop the music: press play and it takes over.")
                 levelBadge
                 Button { withAnimation(.easeOut(duration: 0.3)) { m.showStart = true } } label: { Image(systemName: "house") }
                     .tjButton(TJ.mute)

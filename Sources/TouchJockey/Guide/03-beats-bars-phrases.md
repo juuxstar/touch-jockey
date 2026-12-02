@@ -16,6 +16,12 @@ DJs start and change things on phrase boundaries, because that's when the crowd 
 - The deck card shows **Bar** and **beat**. The phone's dots light up on each beat of the bar.
 - **Next bar** and **Next phrase** start the incoming track exactly on a boundary. **Next phrase** waits for the phrase line, so it's always in phrase; **Next bar** starts sooner, on the next bar.
 
+## Watch one first
+
+Press **Auto** in the status line and let Touch Jockey DJ by itself. It picks a track that blends, starts it on a phrase line four phrases before the playing one ends, slides the **highs** across, then the **mids**, and once the mids are over swaps the **bass** on a downbeat. Watch the timeline and the lanes while you listen. Press **Auto** again to take over; the music keeps playing.
+
+Auto is also there for when you'd rather just listen, with friends over: it carries on track after track, picking from the crate or tag you're showing in the library.
+
 ## Practice
 
 Play deck A. Count out loud, "ONE-two-three-four", eight times, and listen for the change at the next phrase line on the timeline. Do this until you can predict the change before it happens.

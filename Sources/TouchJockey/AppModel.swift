@@ -42,6 +42,11 @@ final class AppModel: ObservableObject {
     }
     @Published var settingsSection: SettingsSection = .connect
     @Published var syncOn = true
+    /// **Auto**: Touch Jockey picks and mixes the tracks by itself (see `AutoDJ`).
+    @Published private(set) var autoOn = false
+    /// Handoffs Auto finished this session (level 0's 'watch one' step).
+    private var autoHandoffs = 0
+    private(set) lazy var auto = AutoDJ(self)
     private(set) var server: ControlServer?
 
     @Published var decks = [DeckInfo(name: "A"), DeckInfo(name: "B")]
@@ -415,6 +420,19 @@ final class AppModel: ObservableObject {
         }
         refresh()
     }
+    /// Turns Auto on or off. Turning it off leaves the music playing; `note` replaces the status line.
+    func setAuto(_ on: Bool, note: String? = nil) {
+        guard on != autoOn else { return }
+        autoOn = on
+        if on { auto.start() } else {
+            auto.stop()
+            // The lesson carries on from here: tracks Auto loaded don't count as the user's own.
+            tracker.restart(handoffs: handoffsScored, onDecks: Set(loadedPaths.compactMap { $0 }))
+            observeLesson()
+            status = note ?? "Auto is off. The music keeps playing; you're DJing again."
+        }
+        if on, let note { status = note }
+    }
     func playAll() { mix.playAll() }
     /// Play all would start something: a loaded deck is not playing.
     var canPlayAll: Bool { (0..<2).contains { loadedPaths[$0] != nil && !decks[$0].playing } }
@@ -506,6 +524,9 @@ final class AppModel: ObservableObject {
         o.incomingPlaying = mix.decks[inc].isPlaying
         for b in Band.allCases { let x = mix.lanes[b] ?? 0; o.lanes[b] = toB ? x : 1 - x }
         o.handoffs = handoffsScored
+        // While Auto DJs, only watching counts: what Auto does mustn't tick the user's own steps.
+        if autoOn { o = LessonObservation() }
+        o.autoHandoffs = autoHandoffs
         tracker.observe(o)
         if lessonDone != tracker.done { lessonDone = tracker.done }
         if tracker.complete, let outcome = progression.completeChecklist() {
@@ -526,6 +547,8 @@ final class AppModel: ObservableObject {
 
     /// A handoff ended: show its scorecard, and count it towards the level.
     private func record(_ r: HandoffReport) {
+        // Auto's handoffs don't count towards levels; level 0 only asks to have watched one.
+        guard !autoOn else { scoringContext = nil; autoHandoffs += 1; observeLesson(); return }
         let outcome = progression.record(r, scoringContext ?? HandoffContext(ownPick: false, fits: false))
         scoringContext = nil
         handoffsScored += 1
@@ -645,6 +668,7 @@ final class AppModel: ObservableObject {
 
     private func tick() {
         mix.syncTick(interval: 1.0 / 30)
+        if autoOn { auto.tick() }
         if scoring != mix.coach.active {
             scoring = mix.coach.active
             if scoring { noteHandoffBegan() }

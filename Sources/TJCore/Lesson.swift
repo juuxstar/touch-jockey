@@ -21,6 +21,8 @@ public enum LessonTrigger: String, CaseIterable {
     case bassSwap
     /// A handoff finished and was scored.
     case finished
+    /// Auto finished a handoff while the user watched (level 0: see a mix before trying one).
+    case autoWatched
 }
 
 /// One step of a level's lesson: what to do, in words, and what ticks it off.
@@ -44,6 +46,8 @@ public struct LessonObservation: Equatable {
     public var lanes: [Band: Double] = [:]
     /// Handoffs scored so far this session.
     public var handoffs = 0
+    /// Handoffs Auto has finished so far this session.
+    public var autoHandoffs = 0
 
     public init() {}
 }
@@ -109,6 +113,7 @@ public struct LessonTracker: Equatable {
         case .highsMids: return toNew(.high) >= 0.5 && toNew(.mid) >= 0.5
         case .bassSwap: return toNew(.low) >= 0.5
         case .finished: return o.handoffs > startHandoffs
+        case .autoWatched: return o.autoHandoffs > 0
         }
     }
 }
