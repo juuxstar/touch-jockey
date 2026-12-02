@@ -15,7 +15,8 @@ public struct LibraryTrack: Codable, Identifiable, Hashable {
     public var bpmConfidence: Double?
     /// Camelot key, for example "8A".
     public var key: String?
-    /// From the file's genre tag ("House", "Techno"), if it has one.
+    /// From the file's genre tag ("House", "Techno"), if it has one, unless the user chose
+    /// another in `GenreOverrides`.
     public var genre: String?
     public var modified: Date
     /// Which `LibraryStore.tagsVersion` read the tags; older entries are read again.
@@ -27,17 +28,26 @@ public struct LibraryTrack: Codable, Identifiable, Hashable {
 /// Scans a music folder, reads tags, and keeps a cache so later launches are instant.
 ///
 /// The cache (tags plus analysed BPM, keyed by path and modification date) lives in
-/// `~/Library/Application Support/TouchJockey/library-v2.json`.
+/// `~/Library/Application Support/TouchJockey/library-v2.json`. The cache keeps the files' own
+/// genres; `tracks`, `scan` and `track(at:)` hand out the user's `GenreOverrides` on top.
 public final class LibraryStore {
     /// Bump when `readTags` reads more fields, so cached tracks get them on the next scan.
     public static let tagsVersion = 2
     public static let audioExtensions: Set<String> = ["mp3", "m4a", "aac", "flac", "wav", "aif", "aiff", "caf", "alac"]
 
-    public private(set) var tracks: [LibraryTrack] = []
+    /// The tracks as cached, with the files' own genres.
+    private var stored: [LibraryTrack] = []
     private var byPath: [String: LibraryTrack] = [:]
     private let cacheURL: URL
+    private let overridesURL: URL
+    public private(set) var genreOverrides: GenreOverrides
 
-    public init() {
+    /// Every track, with the user's genre overrides applied.
+    public var tracks: [LibraryTrack] { stored.map(genreOverrides.apply) }
+
+    public init(overridesURL: URL = GenreOverrides.defaultURL) {
+        self.overridesURL = overridesURL
+        genreOverrides = GenreOverrides.load(from: overridesURL)
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("TouchJockey", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -45,14 +55,16 @@ public final class LibraryStore {
         cacheURL = dir.appendingPathComponent("library-v2.json")
         if let data = try? Data(contentsOf: cacheURL),
            let cached = try? JSONDecoder().decode([LibraryTrack].self, from: data) {
-            tracks = cached
+            stored = cached
             byPath = Dictionary(cached.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
         }
     }
 
     /// Walks `root` and returns the up-to-date track list. Tags are read only for new or changed files.
-    /// Runs synchronously; call it off the main thread.
+    /// Runs synchronously; call it off the main thread. Reads the genre overrides file again,
+    /// so a rescan picks up edits to it.
     public func scan(root: URL, progress: ((Int) -> Void)? = nil) -> [LibraryTrack] {
+        genreOverrides = GenreOverrides.load(from: overridesURL)
         var found: [LibraryTrack] = []
         let keys: [URLResourceKey] = [.contentModificationDateKey, .isRegularFileKey, .isDirectoryKey]
         guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys,
@@ -75,10 +87,10 @@ public final class LibraryStore {
             if found.count % 25 == 0 { progress?(found.count) }
         }
         found.sort { ($0.artist.lowercased(), $0.album.lowercased(), $0.path) < ($1.artist.lowercased(), $1.album.lowercased(), $1.path) }
-        tracks = found
+        stored = found
         byPath = Dictionary(found.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
         save()
-        return found
+        return tracks
     }
 
     /// Apple Music / iTunes library folders (and photo/music library packages) that the scan skips.
@@ -98,13 +110,19 @@ public final class LibraryStore {
         t.bpmConfidence = confidence
         if let key { t.key = key }
         byPath[path] = t
-        if let i = tracks.firstIndex(where: { $0.path == path }) { tracks[i] = t }
+        if let i = stored.firstIndex(where: { $0.path == path }) { stored[i] = t }
     }
 
-    public func track(at path: String) -> LibraryTrack? { byPath[path] }
+    public func track(at path: String) -> LibraryTrack? { byPath[path].map(genreOverrides.apply) }
+
+    /// Sets (or, with nil or blank, clears) the genre shown for a track, and saves the overrides file.
+    public func setGenre(_ genre: String?, for path: String) {
+        genreOverrides.set(genre, for: path)
+        genreOverrides.save(to: overridesURL)
+    }
 
     public func save() {
-        if let data = try? JSONEncoder().encode(tracks) { try? data.write(to: cacheURL, options: .atomic) }
+        if let data = try? JSONEncoder().encode(stored) { try? data.write(to: cacheURL, options: .atomic) }
     }
 
     /// Title, artist and album from a file name like "Artist - Album - 01 - Title" (how Lidarr names files),
