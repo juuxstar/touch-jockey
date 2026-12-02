@@ -4,15 +4,19 @@ Touch Jockey is a DJ app **for beginners**. A Mac-only Swift engine does the aud
 phones and tablets are touch controllers through a web page the Mac serves.
 `README.md` covers the features and architecture, and links the design doc.
 
-## Learning ladder
+## Game mode and the learning ladder
 
-Touch Jockey is a **learning tool**: beginners start on simplified controls, and
-each one is swapped for the real thing once the user steps that technique up in
-**Settings → Your skills**. `SkillLadder` (TJCore) holds one level per technique:
-blend (`handoff` lanes → `mixer`), bass-swap timing (`snap` → `free`) and tempo
-(`sync`). The engine, the Mac's blend panel and the phone page all follow the blend
-level live. A new level is one `SkillLevel` case plus its UI; switching levels must
-never jump the sound. See `README.md` → Learning ladder.
+Touch Jockey is a **learning tool** played like a game: beginners start with helpers
+("assists") and simplified controls, and each **Game mode** level takes one away or
+swaps in the real control once the user passes the level's goal (clean handoffs).
+`Progression` (TJCore) holds the mode, levels and the **Free practice** setup, where
+the user sets everything by hand. `SkillLadder` holds one level per technique
+(blend `handoff` → `mixer`, timing `snap` → `free`, tempo `sync`); the engine, the
+blend panel and the phone page follow it live. A new assist is an `Assist` case
+gated in the UI with `AppModel.has(_:)`; a new game level is a `GameLevel` entry (setup,
+goal, lesson intro and steps, each step a `LessonTrigger` that `LessonTracker` ticks off
+from what `AppModel.observeLesson` sees) plus its help text. Switching levels must never jump the sound. See `README.md` → Game
+mode and Free practice.
 
 ## Skills
 

@@ -18,11 +18,13 @@ Working:
 - Two decks: sync with key lock, and a phase lock that keeps the beats aligned within a millisecond.
 - The incoming track starts on the outgoing track's next bar or phrase.
 - **Cue a match** on the incoming deck loads a library track that suits the outgoing one (tempo within 6%, the best Camelot key match there is, no other version of the same song) at bar 1. Each press offers a different one.
+- Library: sortable columns including **Genre** (from the file's tag), tempo **Fit** and Camelot **Key** against the playing track, and **Tags**. **Crates** (your own track lists) and **tags** (labels such as Warm-up, Peak, Vocal) are set by right-clicking a track and shown with the Crates and Tags buttons; they're saved in `~/Library/Application Support/TouchJockey/crates.json`.
 - Three-band handoff with 24 dB/octave crossovers at 200 Hz and 2.5 kHz and equal-power lanes.
 - Flick to swap a band on the next bar. When every lane reaches the incoming side, the handoff finishes on the next bar and the decks swap roles. A deck playing on its own is always the outgoing deck (at the handoff level the lanes follow it), so the start buttons sit on the deck that is waiting.
-- A learning ladder (Settings → Your skills): blend with the handoff lanes or the full mixer, and Flick snapped to the bar or free. See [Learning ladder](#learning-ladder).
-- A handoff scorecard after every handoff at the handoff level; clean handoffs unlock Free timing (5) and the CUE buttons (10). See [Unlocks](#unlocks).
-- Guide practice: **Go practice** on a transition chapter parks two tracks (the ones loaded, or a tempo- and key-matched pair from the library) on phrase lines, the outgoing one four phrases from its end; at the mixer level it also resets the mixer (EQs centred, outgoing fader up, incoming fader down, or for the crossfader chapter both faders up and the crossfader on the outgoing side). The practice bar has Reset and New pair.
+- **Game mode**: numbered levels, one skill each, each with a goal of clean handoffs; passing one opens the next, which takes away a helper (Cue a match, library colours, the suggested start) or adds a real control (free timing, CUE). Earlier levels can be replayed. **Free practice** sets every control and helper by hand. A **start screen** after the launch splash chooses between them (the mode played last time answers Return), and comes back with View → Start Screen (⇧⌘H) or the house button in the status line; switching never stops the music. A level badge in the status line opens Settings → Levels. See [Game mode and Free practice](#game-mode-and-free-practice).
+- A handoff scorecard after every handoff at the handoff level, saying how it counted towards the level, and a level-up screen when a level is passed.
+- Lessons: in Game mode, the level's lesson sits beside the library: a short intro, steps that tick off by themselves as they're done (`LessonTracker` watches loads, playback, phrase lines, the lanes and finished handoffs), the goal's progress, **Practice tracks** and **Read more** (its guide chapter). Level 0, the basics, passes by its checklist. The guide marks each chapter with its level (passed, open, locked) and offers **Play level N**.
+- Guide practice: **Go practice** on a chapter without a level (the mixer chapters) parks two tracks (the ones loaded, or a tempo- and key-matched pair from the library) on phrase lines, the outgoing one four phrases from its end; at the mixer level it also resets the mixer (EQs centred, outgoing fader up, incoming fader down, or for the crossfader chapter both faders up and the crossfader on the outgoing side). The practice bar has Reset and New pair.
 - A conventional two-channel mixer at the mixer level: per-deck HIGH/MID/LOW EQ (kill at the bottom, 0 dB at the centre, +6 dB at the top), a volume fader per deck, and a crossfader. Mixer and lanes never act at once (see [Gain model](#gain-model)).
 - Speakers and headphones (Settings → Audio): each deck gets a headphones button that sends it to the headphones before the bands, lanes and faders, so a deck silent in the speakers is still heard there; a cue-mix slider beside the mixer sets what the headphones play (cued decks, the speaker mix, or both). Separate devices are joined in a private aggregate device; a device with four or more outputs can carry the headphones on channels 3–4.
 - Web surface for any phone or tablet:
@@ -35,14 +37,14 @@ Working:
   - load tracks
   - start, cue and stop
   - Play all (or **Space**): both decks start together, beats lined up
-  - a **line-up** view: both whole tracks stacked; drag the waiting track under the playing one to plan the bar it comes in on (snapped to phrases), and the engine starts it there by itself (`MixEngine.plannedEntry`)
+  - a **line-up** view: both whole tracks stacked; drag the waiting track under the playing one to plan the bar it comes in on (snapped to phrases), and the engine starts it there by itself (`MixEngine.plannedEntry`); with both decks stopped it can be dragged to start before the other, which swaps the roles (`MixEngine.swapRoles`) so it goes first
   - a shared timeline of both decks that zooms from 12 to 128 bars, so a whole blend fits; with both decks stopped it lines them up as Play all will start them, and a dragged deck snaps to the beat, bar or phrase depending on the zoom
   - a blend panel: at the handoff level the phone's lanes (with mouse sliders and Flick, shown read-only while a phone is connected), Back to and Stop all; at the mixer level two channel strips (EQ and volume fader) and a crossfader
   - a status-line indicator of connected phones; click it for the QR code
   - opens full screen on the laptop's built-in display
 - Settings window (**⌘,**, or the gear in the status line), so the main window keeps its space for DJing:
-  - Connect a phone: QR code, address, steps, connected count
-  - Your skills: the learning ladder, one level per technique
+  - Connect a phone: QR code and address by the Mac's Bonjour name (`name.local`, so a home-screen app survives IP changes), the IP address as a fallback, steps, connected count
+  - Levels: Game mode's levels (play, replay, open all, start over), or the Free practice setup; the waveform style
   - Display: text size (80-160%) and help icons
   - Library: music folder, rescan, re-analyse all tracks
   - Playback: SYNC on by default, keep the Mac awake while a deck plays
@@ -51,7 +53,6 @@ Working:
 
 Not yet built (see the design doc's milestones):
 
-- Library with search
 - Timeline with sections
 - Transition window
 - Tension pad, loops and moments
@@ -87,6 +88,7 @@ build/tj-analyze ~/Music/serenity/*/*/*.mp3    # check the beat analysis
 scripts/drive.py                               # scripted handoff over the WebSocket, like a phone
 scripts/mixer_test.sh                          # muted engine test of the blend levels, hand-overs, role swap and Flick timing
 scripts/coach_test.sh                          # handoff scorecard and unlocks, no audio
+scripts/crates_test.sh                         # crates and tags, no audio
 ```
 
 ## Building
@@ -109,12 +111,14 @@ Sources/
     AudioOutputs.swift     output devices; the private speakers + headphones aggregate device
     MixEngine.swift        two decks, handoff lanes, flicks, role swap, phase lock; EQ, faders, crossfader
     SkillLadder.swift      the learning ladder: techniques and their levels
-    HandoffCoach.swift     scores a handoff (HandoffReport); SkillProgress and its unlocks
+    HandoffCoach.swift     scores a handoff (HandoffReport)
+    Progression.swift      Game mode levels, assists, Free practice setup (Progression)
+    Crates.swift           the user's crates and track tags (crates.json)
     ControlServer.swift    HTTP for the surface (8080) + WebSocket for control (8081)
   TouchJockey/             the Mac app
     App.swift              window (SwiftUI)
     MixerPanel.swift       the blend panel: handoff lanes or mixer by level; MixerSlider
-    Settings.swift         Settings sheet (incl. Your skills) and its UserDefaults keys
+    Settings.swift         Settings sheet (incl. Levels) and its UserDefaults keys
     WindowPlacement.swift  full screen on the built-in display at launch
     AppModel.swift         connects engine, window and surfaces; 30 Hz state broadcast
     Surface/index.html     the web surface served to phones and tablets
@@ -126,9 +130,9 @@ scripts/outputs_test.*     muted engine test of speakers + headphones (needs a s
 
 ### Learning ladder
 
-`SkillLadder` (TJCore) holds the user's level on each technique; the app saves it in
-UserDefaults (`skillLadder`) and the user changes it in **Settings → Your skills**,
-up or down at any time.
+`SkillLadder` (TJCore) holds the level the engine runs each technique at. It comes from
+the Game mode level being played, or from the Free practice setup (see below); switching
+up or down works at any time.
 
 | Technique | Levels (beginner first) |
 | --- | --- |
@@ -140,9 +144,33 @@ up or down at any time.
 A new level is one `SkillLevel` case plus its text in `Settings.swift` and whatever
 behaviour it changes.
 
-### Unlocks
+### Game mode and Free practice
 
-Some levels and controls are earned. `HandoffCoach` (TJCore) scores each handoff at
+`Progression` (TJCore, saved in UserDefaults under `progression`) holds the mode, the
+highest level reached, the level being played, handoffs counted per level, and the Free
+practice setup. A **setup** is a ladder plus a set of **assists** (`Assist`): `cueMatch`,
+`libraryHints` (Fit column and key colours), `startSuggestion` (line-up view) and
+`cueButtons`. Each `GameLevel` fixes a setup and a goal:
+
+| Level | Setup | Goal |
+| --- | --- | --- |
+| 0 The basics | as level 1 | its lesson's checklist, once |
+| 1 First handoff | lanes, snap, every assist but CUE | 3 clean handoffs |
+| 2 Choose the next track | no Cue a match | 5 clean, each with a track the user picked that fits |
+| 3 Time it yourself | free timing, CUE buttons | 5 clean, own fitting pick |
+| 4 Read the keys | no library colours, no suggested start | 5 clean, own fitting pick |
+
+Only handoffs on the highest level reached count; replaying an earlier level or Free
+practice is scored but not counted. A pick is the user's own unless Cue a match or Go
+practice loaded it (`AppModel.load(…, assisted:)`); it fits when its tempo is within 6%
+(half and double too) and its Camelot key is within one step, or unknown. The waveform
+style is a display choice outside the setup. Settings saved before Game mode migrate:
+the old ladder becomes the Free practice setup, Free timing earned opens level 3,
+"unlock everything" opens every level, and someone on the mixer starts in Free practice.
+
+### The handoff scorecard
+
+`HandoffCoach` (TJCore) scores each handoff at
 the handoff blend level from the lanes as heard, in the outgoing deck's beats; the
 engine reports it through `onHandoffReport` when the roles swap (or when the old
 track ends first). A handoff is **clean** when it passes all five checks:
@@ -158,12 +186,6 @@ track ends first). A handoff is **clean** when it passes all five checks:
 At **free** timing the report also gives the bass swap's offset from the nearest bar
 line in milliseconds.
 
-`SkillProgress` (TJCore) counts clean handoffs and holds the unlocks, saved in
-UserDefaults (`skillProgress`): **Free** timing after 5, the **CUE** buttons after 10.
-A locked level can't be chosen (Settings shows a lock and how many handoffs are left).
-**I already DJ: unlock everything** in Your skills lifts every lock; turning it off
-locks again what wasn't earned. Settings saved before unlocks existed keep their levels:
-`free` timing grants Free, and `free` or `mixer` grants CUE.
 
 **Switching blend level never jumps the sound.** Handoff → mixer sets each deck's
 EQ to the gain its lane was giving that band (faders full, crossfader centred);

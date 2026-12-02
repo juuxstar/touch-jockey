@@ -75,6 +75,10 @@ description: How the Touch Jockey phone/tablet web surface works, its WebSocket 
 - iOS ignores the manifest's orientation lock, so support **portrait and landscape**.
 - iOS reads status-bar and manifest settings only when the page is added to the
   Home Screen. **After changing them, the user must delete the icon and add it again.**
+- A home-screen app is tied to the address it was added from. The connect URL therefore uses
+  the Mac's Bonjour name (`ControlServer.bonjourName`, `name.local`), which keeps working when
+  the Mac's IP changes; the IP (`lanAddress`) is shown only as a fallback. Over plain HTTP there
+  is no service worker and no camera, so a dead address can't show a page of its own.
 - There are no haptics in any iOS browser. Android Chrome has crude `navigator.vibrate`.
   Haptics need a native iOS app later.
 - HTTPS-only APIs (Wake Lock, service workers, Android's install prompt) don't work

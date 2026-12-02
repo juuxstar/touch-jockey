@@ -3,7 +3,7 @@ import Foundation
 /// How one handoff went: the checks a clean handoff passes, and what was measured.
 ///
 /// A handoff is **clean** when it passes every check. Clean handoffs are how a beginner
-/// shows they're ready for the next level (see `SkillProgress`).
+/// passes Game mode levels (see `Progression`).
 public struct HandoffReport: Equatable {
     public struct Check: Equatable {
         public var title: String
@@ -180,72 +180,5 @@ public struct HandoffCoach {
         if r <= 0 { return "less than half a bar" }
         let n = r == r.rounded() ? String(Int(r)) : String(format: "%.1f", r)
         return r == 1 ? "1 bar" : "\(n) bars"
-    }
-}
-
-/// What the user has shown they can do, and which controls that has unlocked.
-///
-/// Touch Jockey starts everyone on the simplest controls. Clean handoffs (see `HandoffReport`)
-/// unlock the next ones. **Unlock everything** is there for people who already DJ.
-public struct SkillProgress: Equatable {
-    /// Something that is locked until earned.
-    public enum Unlock: String, CaseIterable, Codable {
-        /// The **free** level of bass-swap timing.
-        case freeTiming
-        /// The CUE buttons: setting a cue point and previewing from it.
-        case cue
-
-        /// Clean handoffs needed to unlock it.
-        public var cleanHandoffsNeeded: Int {
-            switch self {
-            case .freeTiming: return 5
-            case .cue: return 10
-            }
-        }
-    }
-
-    public private(set) var cleanHandoffs = 0
-    public private(set) var handoffs = 0
-    public private(set) var earned: Set<Unlock> = []
-    public var unlockEverything = false
-
-    public init() {}
-
-    public func isUnlocked(_ u: Unlock) -> Bool { unlockEverything || earned.contains(u) }
-
-    /// Whether the user may choose a ladder level. Locked levels show their progress instead.
-    public func allows(_ level: SkillLevel) -> Bool {
-        level == .free ? isUnlocked(.freeTiming) : true
-    }
-
-    /// The unlock a ladder level waits for, if any.
-    public static func unlock(for level: SkillLevel) -> Unlock? { level == .free ? .freeTiming : nil }
-
-    /// Counts a handoff, and returns what it newly unlocked.
-    public mutating func record(_ r: HandoffReport) -> [Unlock] {
-        handoffs += 1
-        guard r.clean else { return [] }
-        cleanHandoffs += 1
-        let new = Unlock.allCases.filter { !earned.contains($0) && cleanHandoffs >= $0.cleanHandoffsNeeded }
-        earned.formUnion(new)
-        return unlockEverything ? [] : new
-    }
-
-    /// Marks something as earned without the handoffs (for someone already on that level).
-    public mutating func grant(_ u: Unlock) { earned.insert(u) }
-
-    // MARK: Storage
-
-    /// From the stored form (`{"cleanHandoffs": 3, "handoffs": 4, "earned": ["freeTiming"], "unlockEverything": false}`).
-    public init(dictionary d: [String: Any]) {
-        cleanHandoffs = d["cleanHandoffs"] as? Int ?? 0
-        handoffs = d["handoffs"] as? Int ?? 0
-        earned = Set((d["earned"] as? [String] ?? []).compactMap(Unlock.init(rawValue:)))
-        unlockEverything = d["unlockEverything"] as? Bool ?? false
-    }
-
-    public var dictionary: [String: Any] {
-        ["cleanHandoffs": cleanHandoffs, "handoffs": handoffs,
-         "earned": earned.map(\.rawValue).sorted(), "unlockEverything": unlockEverything]
     }
 }

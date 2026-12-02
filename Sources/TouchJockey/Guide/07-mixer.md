@@ -17,7 +17,7 @@ With separate controls you can do things lanes can't:
 
 ## In Touch Jockey
 
-Set **Blend control** to **Mixer** in **Settings → Your skills**. The phone switches to a mixer: deck A's strip on the left, deck B's on the right, and a crossfader along the bottom.
+The mixer isn't a Game mode level yet. Try it in **Settings → Levels → Free practice**: set **Blend control** to **Mixer**. The phone switches to a mixer: deck A's strip on the left, deck B's on the right, and a crossfader along the bottom.
 
 **Go practice** and **Reset** set the mixer up for the first step: every EQ in the centre, the outgoing deck's fader up and the incoming deck's fader down.
 

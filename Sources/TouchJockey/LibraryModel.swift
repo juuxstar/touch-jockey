@@ -2,12 +2,19 @@ import AppKit
 import Foundation
 import TJCore
 
-/// The library as the window sees it: scanned tracks, search, recents, and background BPM analysis.
+/// The library as the window sees it: scanned tracks, search, recents, crates and tags,
+/// and background BPM analysis.
 final class LibraryModel: ObservableObject {
+    /// What the list draws from: recent loads, everything, or one crate.
+    enum Source: Equatable { case recent, all, crate(UUID) }
+
     @Published private(set) var tracks: [LibraryTrack] = []
     @Published private(set) var recents: [String] = []      // paths, most recent first
     @Published var query = ""
-    @Published var showRecent = false
+    @Published var source: Source = .all
+    /// Only tracks with this tag (within the source), or nil for all.
+    @Published var tagFilter: String?
+    @Published private(set) var crates = Crates.load()
     @Published private(set) var root: URL
     @Published private(set) var scanning = false
     @Published private(set) var scanned = 0
@@ -28,7 +35,7 @@ final class LibraryModel: ObservableObject {
         }
         recents = defaults.stringArray(forKey: Self.recentsKey) ?? []
         tracks = store.tracks
-        showRecent = !recents.isEmpty
+        source = recents.isEmpty ? .all : .recent
         rescan()
     }
 
@@ -117,20 +124,37 @@ final class LibraryModel: ObservableObject {
         }
     }
 
+    // MARK: Crates and tags
+
+    /// Changes the crates and tags, and saves them.
+    func editCrates(_ change: (inout Crates) -> Void) {
+        change(&crates)
+        crates.save()
+        // A deleted crate can't stay selected; a tag nobody has any more can't stay a filter.
+        if case .crate(let id) = source, crates.crate(id) == nil { source = .all }
+        if let t = tagFilter, crates.count(tag: t) == 0, !Crates.starterTags.contains(t) { tagFilter = nil }
+    }
+
+    var selectedCrate: Crates.Crate? {
+        if case .crate(let id) = source { return crates.crate(id) }
+        return nil
+    }
+
     // MARK: What the list shows
 
     var visible: [LibraryTrack] {
-        let base: [LibraryTrack]
-        if showRecent {
-            let byPath = Dictionary(tracks.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
-            base = recents.compactMap { byPath[$0] }
-        } else {
-            base = tracks
+        let byPath = { Dictionary(self.tracks.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a }) }
+        var base: [LibraryTrack]
+        switch source {
+        case .recent: let b = byPath(); base = recents.compactMap { b[$0] }
+        case .all: base = tracks
+        case .crate(let id): let b = byPath(); base = (crates.crate(id)?.paths ?? []).compactMap { b[$0] }
         }
+        if let tag = tagFilter { base = base.filter { crates.has($0.path, tag: tag) } }
         let words = query.lowercased().split(separator: " ").map(String.init)
         guard !words.isEmpty else { return base }
         return base.filter { t in
-            let hay = "\(t.title) \(t.artist) \(t.album)".lowercased()
+            let hay = "\(t.title) \(t.artist) \(t.album) \(t.genre ?? "") \(crates.tags(of: t.path).joined(separator: " "))".lowercased()
             return words.allSatisfy { hay.contains($0) }
         }
     }

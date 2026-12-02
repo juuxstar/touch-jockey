@@ -10,11 +10,18 @@ import TJCore
 /// The incoming track is drawn where it will play: as it plays, from its scheduled start
 /// once cued, as Play all will start it while both decks are stopped, or otherwise at the
 /// next phrase as a preview.
+///
+/// Dragging the stopped incoming track slides it as a whole against the outgoing one, as in the
+/// line-up view: right, it comes in later (a plan, `MixEngine.plannedEntry`); left of where it
+/// could start, it starts later in its own track instead, and the part it skips is drawn grey.
 struct DeckTimeline: View {
     let mix: MixEngine
     var beatsVisible: Double = 48
     @State private var dragDeck: Int?
     @State private var dragFromBeat: Double = 0
+    /// Sliding the incoming track: the outgoing beat its beat 0 lined up with when the drag
+    /// began, the beat it played from then, and whether it had a plan.
+    @State private var slide: (zero: Double, from: Double, planned: Bool)?
 
     var body: some View {
         // Reading the frame's date inside the Canvas makes SwiftUI redraw it every frame;
@@ -31,11 +38,12 @@ struct DeckTimeline: View {
                 .gesture(DragGesture(minimumDistance: 4)
                     .onChanged { g in jog(g, size: geo.size) }
                     .onEnded { _ in
-                        if let i = dragDeck {
+                        if let i = dragDeck, slide == nil {
                             let unit = snapBeats
                             mix.seek(deck: i, toBeat: (mix.decks[i].parkedBeat / unit).rounded() * unit)
                         }
                         dragDeck = nil
+                        slide = nil
                     })
                 // Clicking cues the incoming track at the next phrase (when it isn't playing yet).
                 .onTapGesture {
@@ -50,16 +58,66 @@ struct DeckTimeline: View {
     var snapBeats: Double { beatsVisible <= 48 ? 1 : beatsVisible <= 128 ? 4 : 32 }
 
     /// Dragging left moves the music left, so the deck moves later in the track (like sliding paper).
+    /// The stopped incoming track slides as a whole instead (`slideIncoming`).
     private func jog(_ g: DragGesture.Value, size: CGSize) {
         if dragDeck == nil {
             let deck = g.startLocation.y < size.height / 2 ? 0 : 1     // A on top, B below
             guard mix.decks[deck].grid != nil, !mix.decks[deck].isPlaying else { return }
             dragDeck = deck
             dragFromBeat = mix.decks[deck].parkedBeat
+            if deck == mix.incoming {
+                let a = incomingAlignment()
+                slide = (a.zero, a.from, mix.plannedEntry != nil)
+            }
         }
         guard let i = dragDeck else { return }
         let ppb = size.width / beatsVisible
+        if let slide, i == mix.incoming {
+            slideIncoming(slide, by: Double(g.translation.width / ppb))
+            return
+        }
         mix.seek(deck: i, toBeat: dragFromBeat - Double(g.translation.width / ppb))
+    }
+
+    /// Moves the stopped incoming track `beats` later against the outgoing one, snapped to the
+    /// zoom's unit. Where it can't come in that early (`MixEngine.earliestEntry`), it starts later
+    /// in its own track instead. Coming in later than the earliest spot, or if it already had
+    /// one, it gets a plan and starts there by itself; otherwise it waits for Next phrase or
+    /// Play all, as before.
+    private func slideIncoming(_ s: (zero: Double, from: Double, planned: Bool), by beats: Double) {
+        let inc = mix.decks[mix.incoming]
+        guard !inc.isPlaying, let ig = inc.grid, let earliest = mix.earliestEntry else { return }
+        let unit = max(1, snapBeats)
+        let zero = ((s.zero + beats) / unit).rounded() * unit
+        var from = s.from
+        if zero + from < earliest - 0.01 { from = (earliest - zero - 0.01).rounded(.up) }
+        guard from < ig.beat(atSeconds: ig.duration) - 4 else { return }   // it would be over by then
+        if abs(from - inc.parkedBeat) > 0.01 { mix.seek(deck: mix.incoming, toBeat: from) }
+        let entry = zero + from
+        if s.planned || entry > earliest + 0.01 {
+            mix.planIncoming(atBeat: entry)
+        } else if mix.plannedEntry != nil {
+            mix.planIncoming(atBeat: nil)
+        }
+    }
+
+    /// Where the incoming track comes in (an outgoing beat), the outgoing beat its beat 0 lines
+    /// up with (so incoming beat = outgoing beat − zero), and the beat it plays from. A stopped
+    /// track is always drawn as it will play, so what you see is what you get:
+    /// - playing: where it really is; scheduled: from its start;
+    /// - planned (dragged here or in the line-up view): from where it's parked, on the plan;
+    /// - both stopped: as Play all starts them, together, each from where it's parked;
+    /// - otherwise: as Next phrase would start it, from where it's parked, on the next phrase.
+    private func incomingAlignment() -> (entry: Double, zero: Double, from: Double) {
+        let out = mix.decks[mix.outgoing], inc = mix.decks[mix.incoming]
+        let outNow = out.shownBeat
+        let from = inc.isPlaying ? inc.startedFromBeat : max(0, inc.parkedBeat.rounded())
+        if let s = mix.incomingStartBeat, inc.isPlaying, (out.heardBeat() ?? outNow) < s { return (s, s - from, from) }
+        if inc.isPlaying, let ib = inc.currentBeat() { return (mix.incomingStartBeat ?? outNow - ib + from, outNow - ib, from) }
+        if let p = mix.plannedEntry { return (p, p - from, from) }
+        if !out.isPlaying { return (outNow, outNow - inc.parkedBeat, from) }
+        let next = (floor(outNow / 32) + 1) * 32
+        return (next, next - from, from)
     }
 
     private func draw(_ ctx: GraphicsContext, _ size: CGSize) {
@@ -71,24 +129,7 @@ struct DeckTimeline: View {
 
         let outNow = out.shownBeat
         let incPreview = !inc.isPlaying
-        // The incoming beat it plays from: where it started, or where it's parked (as Next phrase
-        // and Play all will start it).
-        let incFrom = inc.isPlaying ? inc.startedFromBeat : max(0, inc.parkedBeat.rounded())
-        // Where it comes in (the outgoing beat it starts on) and the outgoing beat that lines up
-        // with its beat 0 (so incoming beat = outgoing beat − startBeat). A stopped track is always
-        // drawn as it will play, so what you see is what you get:
-        // - playing: where it really is; scheduled: from its start;
-        // - both stopped: as Play all starts them, together, each from where it's parked;
-        // - planned in the line-up view: from where it's parked, on the plan;
-        // - otherwise: as Next phrase would start it, from where it's parked, on the next phrase.
-        let (entryBeat, startBeat): (Double, Double) = {
-            if let s = mix.incomingStartBeat, inc.isPlaying, (out.heardBeat() ?? outNow) < s { return (s, s - incFrom) }
-            if inc.isPlaying, let ib = inc.currentBeat() { return (mix.incomingStartBeat ?? outNow - ib + incFrom, outNow - ib) }
-            if let p = mix.plannedEntry { return (p, p - incFrom) }   // planned in the line-up view
-            if !out.isPlaying { return (outNow, outNow - inc.parkedBeat) }
-            let next = (floor(outNow / 32) + 1) * 32
-            return (next, next - incFrom)
-        }()
+        let (entryBeat, startBeat, incFrom) = incomingAlignment()
         let incNow = outNow - startBeat
 
         // Beat, bar and phrase lines across both lanes.
@@ -114,7 +155,8 @@ struct DeckTimeline: View {
         let incTop = laneRect(mix.incoming).minY
         lane(ctx, deck: out, color: TJ.deck(mix.outgoing), now: outNow,
              rect: laneRect(mix.outgoing), ppb: ppb, playX: playX, dim: false)
-        // A stopped track is drawn only from where it will start: what comes before won't play.
+        // A stopped track is drawn in colour from where it will start; what comes before won't
+        // play, so it's grey (still there to line up by).
         lane(ctx, deck: inc, color: TJ.deck(mix.incoming), now: incNow,
              rect: laneRect(mix.incoming), ppb: ppb, playX: playX, dim: incPreview,
              from: incPreview ? incFrom : nil)
@@ -164,15 +206,19 @@ struct DeckTimeline: View {
         let secondsPerPixel = g.secondsPerBeat / Double(ppb)
         let spectrum = mix.ladder.waveform == .spectrum && !wf.mid.isEmpty
         var full = Path(), low = Path(), painter = SpectrumPainter()
+        var skippedFull = Path(), skippedLow = Path()
         var x = rect.minX
         while x < rect.maxX {
             let beat = now + Double(x - playX) / Double(ppb)
             let s = g.seconds(atBeat: beat)
-            if s >= 0, s < g.duration, beat >= (from ?? -.infinity) {
+            if s >= 0, s < g.duration {
                 let lv = wf.bands(from: s, to: s + secondsPerPixel * Double(step))
                 let hf = CGFloat(lv.full) * half, hl = CGFloat(lv.low) * half
                 let column = CGRect(x: x, y: mid - hf, width: step - 0.5, height: hf * 2)
-                if spectrum {
+                if beat < (from ?? -.infinity) {
+                    skippedFull.addRect(column)
+                    skippedLow.addRect(CGRect(x: x, y: mid - hl, width: step - 0.5, height: hl * 2))
+                } else if spectrum {
                     painter.add(column, low: lv.low, mid: lv.mid, high: lv.high)
                 } else {
                     full.addRect(column)
@@ -181,6 +227,8 @@ struct DeckTimeline: View {
             }
             x += step
         }
+        ctx.fill(skippedFull, with: .color(TJ.mute.opacity(0.25)))
+        ctx.fill(skippedLow, with: .color(TJ.mute.opacity(0.65)))
         let o = dim ? 0.3 : 1.0
         if spectrum {
             painter.fill(ctx, opacity: o)

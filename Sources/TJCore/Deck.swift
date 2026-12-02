@@ -87,10 +87,13 @@ public final class Deck {
         engine.attach(split)
     }
 
-    /// (Re)wires the chain for a file's format.
-    func connect(in engine: AVAudioEngine, format: AVAudioFormat) {
-        engine.connect(player, to: timePitch, format: format)
-        engine.connect(timePitch, to: split, format: format)
+    /// The format of everything after the split, fixed so loading a track never re-wires it.
+    static let chainFormat = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 2)!
+
+    /// Wires the whole chain once: the source at the chain format, and the split onwards for good.
+    func wire(in engine: AVAudioEngine) {
+        connectSource(in: engine, format: Deck.chainFormat)
+        let format = Deck.chainFormat
         let points = Band.allCases.map { AVAudioConnectionPoint(node: bandFilters[$0]!, bus: 0) }
             + [AVAudioConnectionPoint(node: cueSend, bus: 0)]
         engine.connect(split, to: points, fromBus: 0, format: format)
@@ -100,6 +103,14 @@ public final class Deck {
         }
         if let programBus { engine.connect(output, to: programBus, fromBus: 0, toBus: busIndex, format: format) }
         if let cueBus { engine.connect(cueSend, to: cueBus, fromBus: 0, toBus: busIndex, format: format) }
+    }
+
+    /// Re-wires only the player and the time-pitch for a file's format. The split mixer converts
+    /// to the chain format. (Re-wiring the split's fan-out for a new sample rate made the engine's
+    /// hidden splitter fail to initialise, error -10875, an uncatchable crash.)
+    func connectSource(in engine: AVAudioEngine, format: AVAudioFormat) {
+        engine.connect(player, to: timePitch, format: format)
+        engine.connect(timePitch, to: split, format: format)
     }
 
     func load(url: URL, analysis: TrackAnalysis, in engine: AVAudioEngine) throws {
@@ -112,7 +123,7 @@ public final class Deck {
         waveform = analysis.waveform
         key = analysis.key?.camelot
         (title, artist) = Deck.tags(url)
-        connect(in: engine, format: f.processingFormat)
+        connectSource(in: engine, format: f.processingFormat)
     }
 
     /// Title and artist from the file's tags, falling back to the file name.

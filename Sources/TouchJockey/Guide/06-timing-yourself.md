@@ -8,7 +8,7 @@ Hitting the downbeat yourself is a basic DJ skill. Count the bar in your head an
 
 ## In Touch Jockey
 
-It unlocks after 5 clean handoffs. Switch to it from the scorecard, or in **Settings → Your skills → Bass-swap timing → Free**. A flick now lands the moment you make it, and the scorecard tells you how many milliseconds early or late your bass swap was.
+This is **level 3**, and it opens when you pass level 2. To try it any time, choose **Free** under **Bass-swap timing** in **Settings → Levels → Free practice**. A flick now lands the moment you make it, and the scorecard tells you how many milliseconds early or late your bass swap was.
 
 1. Count the bars along with the music.
 2. Flick LOWS on the ONE of a new phrase.

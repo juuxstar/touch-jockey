@@ -51,7 +51,6 @@ struct GuideChapter: Identifiable, Hashable {
 
 /// Keys for the guide's saved state.
 enum GuideKey {
-    static let done = "guideChaptersDone"       // [String] of chapter ids marked done
     static let current = "guideCurrentChapter"  // id of the chapter last open
     static let seen = "guideSeenOnce"           // opened automatically on first launch
 }
@@ -66,9 +65,25 @@ struct GuideView: View {
     @EnvironmentObject private var app: AppModel
     @State private var chapters = GuideChapter.loadAll()
     @State private var current: String = UserDefaults.standard.string(forKey: GuideKey.current) ?? ""
-    @State private var done: Set<String> = Set(UserDefaults.standard.stringArray(forKey: GuideKey.done) ?? [])
 
     private var index: Int { chapters.firstIndex { $0.id == current } ?? 0 }
+
+    /// The Game mode level each chapter teaches: a level's own chapter, and the intro chapters
+    /// for the basics. Chapters without one (the welcome, the mixer, what's coming) have none.
+    static let levelFor: [String: Int] = {
+        var map: [String: Int] = ["01-what-a-dj-does": 0, "02-setup": 0]
+        for lv in GameLevel.all where map[lv.guideChapter] == nil { map[lv.guideChapter] = lv.number }
+        return map
+    }()
+
+    /// The chapter's mark in the sidebar: passed, open, locked, or plain reading.
+    private func mark(_ id: String) -> (icon: String, color: Color) {
+        guard let n = Self.levelFor[id] else { return ("book", TJ.mute) }
+        let g = app.progression
+        if g.passed(n) { return ("checkmark.circle.fill", TJ.mint) }
+        if n <= g.reached { return ("gamecontroller.fill", TJ.gold) }
+        return ("lock.fill", TJ.mute)
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -95,8 +110,8 @@ struct GuideView: View {
                     ForEach(Array(chapters.enumerated()), id: \.element.id) { i, ch in
                         Button { current = ch.id } label: {
                             HStack(spacing: 8) {
-                                Image(systemName: done.contains(ch.id) ? "checkmark.circle.fill" : "circle")
-                                    .foregroundColor(done.contains(ch.id) ? TJ.mint : TJ.mute)
+                                Image(systemName: mark(ch.id).icon).foregroundColor(mark(ch.id).color)
+                                    .frame(width: 16)
                                 Text(i == 0 ? ch.title : "\(i). \(ch.title)")
                                     .font(.tj(12.5, weight: ch.id == current ? .semibold : .regular))
                                     .foregroundColor(ch.id == current ? .white : Color.white.opacity(0.75))
@@ -114,7 +129,8 @@ struct GuideView: View {
                 }
             }
             Spacer(minLength: 0)
-            Text("\(done.count) of \(chapters.count) done").font(.tj(11)).foregroundColor(TJ.mute)
+            Text(app.progression.mode == .game ? "Playing level \(app.progression.playing) of \(GameLevel.last)" : "Free practice")
+                .font(.tj(11)).foregroundColor(TJ.mute)
         }
         .padding(16)
         .frame(width: 250 * UIScale.current)
@@ -148,15 +164,17 @@ struct GuideView: View {
             }
             .tjButton(TJ.mute).disabled(index == 0)
             Spacer()
-            Button {
-                if done.contains(ch.id) { done.remove(ch.id) } else { done.insert(ch.id) }
-                UserDefaults.standard.set(Array(done), forKey: GuideKey.done)
-            } label: {
-                Label(done.contains(ch.id) ? "Done" : "Mark as done",
-                      systemImage: done.contains(ch.id) ? "checkmark.circle.fill" : "checkmark.circle")
-            }
-            .tjButton(TJ.mint, filled: done.contains(ch.id))
-            if ch.practice != nil {
+            if let n = Self.levelFor[ch.id] {
+                // A chapter with a level: its practice is the level's lesson.
+                let open = n <= app.progression.reached
+                Button {
+                    app.startLevel(n)
+                    dismiss()
+                } label: { Label(open ? "Play level \(n)" : "Level \(n) locked", systemImage: open ? "gamecontroller.fill" : "lock.fill") }
+                .tjButton(TJ.gold).disabled(!open)
+                .tip(open ? "**Play level \(n)**: close the guide and start this level. Its lesson, beside the library, ticks off each step as you do it."
+                          : "**Locked**: pass level \(n - 1) first. Settings → Levels shows every level.")
+            } else if ch.practice != nil {
                 Button {
                     app.practiceChapter = ch
                     if ch.wantsPracticeTracks, !app.mix.decks.contains(where: { $0.isPlaying }) { app.setUpPractice() }

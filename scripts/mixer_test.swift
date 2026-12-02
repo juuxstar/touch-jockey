@@ -308,6 +308,24 @@ check("a plan on the outgoing deck's start: Play all starts both together", mix.
 planTicker.invalidate()
 mix.stopAll()
 
+print("\nBoth stopped: the waiting track can go first")
+mix.stopAll()
+mix.parkForPractice()
+let wasOut = mix.outgoing
+mix.swapRoles()
+check("roles swap while both are stopped", mix.outgoing == 1 - wasOut)
+check("the lanes go to the new outgoing deck", Band.allCases.allSatisfy { mix.lanes[$0] == mix.laneEnd(forDeck: mix.outgoing) })
+let goesFirst = mix.decks[mix.outgoing], comesIn = mix.decks[mix.incoming]
+mix.planIncoming(atBeat: goesFirst.parkedBeat + 32)
+check("the old outgoing track is planned to come in", mix.plannedEntry == goesFirst.parkedBeat + 32)
+mix.playAll(); wait(0.4)
+check("Play all starts only the track going first", goesFirst.isPlaying && !comesIn.isPlaying && mix.plannedEntry != nil)
+let outWhilePlaying = mix.outgoing
+mix.swapRoles()
+check("no swap while a deck plays", mix.outgoing == outWhilePlaying)
+mix.stopAll()
+mix.swapRoles()   // back as they were, for the tests after this
+
 print("\nA track loaded with SYNC on takes the master's tempo straight away")
 func reloadIncoming() {
     // Levels (126 BPM), not the 122 BPM master, so the tempo really has to change.

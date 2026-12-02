@@ -29,24 +29,21 @@ The playing track is always the **outgoing** deck. If you pause it while the oth
 
 In a set, a handoff plays the old track's **outro** over the new track's **intro**. Both are mostly drums, so they blend cleanly. Practise the same way.
 
-**Go practice** sets this up for you. It uses the two tracks on the decks, or picks two from your library with similar tempos and keys that blend. It parks the track you mix out of four phrases before its end, puts the other at bar 1, and both land on phrase lines, so they start in phrase. Press **Play all** and do the handoff.
+**Practice tracks**, on the level's lesson beside the library, sets this up for you (so does starting the level). It uses the two tracks on the decks, or picks two from your library with similar tempos and keys that blend. It parks the track you mix out of four phrases before its end, puts the other at bar 1, and both land on phrase lines, so they start in phrase. Press **Play all** and do the handoff.
 
 ### Lining up the next track yourself
 
 Press **LINE UP** at the top right of the timeline. It shows both whole tracks, one above the other: anything stacked vertically plays at the same moment.
 
-1. **Drag the waiting track** left or right under the playing one. It snaps to phrase lines, and the gold label says where it starts: "B STARTS ON A'S BAR 97". It can't start in the part of the playing track that has already gone by. Drag it further left and it starts later in its own track instead, skipping the part that would already have played.
+1. **Drag the waiting track** left or right under the playing one. It snaps to phrase lines, and the gold label says where it starts: "B STARTS ON A'S BAR 97". It can't start in the part of the playing track that has already gone by. Drag it further left and it starts later in its own track instead, skipping the part that would already have played. With both decks stopped, you can drag it to start **before** the other track: it then goes first, and the other comes in on the bar where you lined it up.
 2. Put its **intro** under the playing track's **outro**, so its bass comes in as the other's goes.
 3. Play. When the playing track reaches that bar, the waiting track **starts by itself**, in sync and silent, ready for the lanes.
 
 To start from a different part of the waiting track, click its deck's overview first. **Next phrase** still starts it straight away instead.
 
-The practice bar has two more buttons:
+After a run, press **Practice tracks** again to set the tracks up for the next one (the other way round, if the handoff swapped them), with the lanes back on the outgoing deck.
 
-- **Reset**: after a run, sets the tracks up again for the next one (the other way round, if the handoff swapped them), with the lanes back on the outgoing deck. At the mixer level it resets the mixer too.
-- **New pair**: loads two different tracks.
-
-> The phrase lines count from the first downbeat Touch Jockey found. If a track's changes don't land on the lines, trust your ears over the grid, or press **New pair**.
+> The phrase lines count from the first downbeat Touch Jockey found. If a track's changes don't land on the lines, trust your ears over the grid, or load a different track.
 
 ## Your scorecard
 
@@ -66,6 +63,6 @@ Do ten handoffs, A to B and back to B to A. Try them at different speeds: one ov
 
 ## Level up
 
-After **5 clean handoffs**, **Free** bass-swap timing unlocks, and the scorecard offers to switch to it. From then on, a flick lands the moment you make it, so the timing is yours (chapter 6). After **10**, each deck gets a **CUE** button for setting your own starting points.
+This chapter is **level 1**. Pass it with **3 clean handoffs**, and level 2 opens: **Cue a match** goes, and you choose the next track yourself (chapter 5). The scorecard says how each handoff counted.
 
 <!-- practice-tracks -->

@@ -32,6 +32,12 @@ struct TouchJockeyApp: App {
                 .sheet(isPresented: $model.showGuide) {
                     GuideView().id(uiScale).environmentObject(model).preferredColorScheme(.dark)
                 }
+                // A level just passed.
+                .sheet(isPresented: Binding(get: { model.levelUp != nil }, set: { if !$0 { model.levelUp = nil } })) {
+                    if let up = model.levelUp {
+                        LevelUpView(level: up.level, next: up.next).id(uiScale).environmentObject(model).preferredColorScheme(.dark)
+                    }
+                }
         }
         .windowStyle(.hiddenTitleBar)
         .commands {
@@ -48,6 +54,9 @@ struct TouchJockeyApp: App {
                     .keyboardShortcut("r", modifiers: [.command, .option])
             }
             CommandGroup(after: .toolbar) {
+                Button("Start Screen") { model.showStart = true }
+                    .keyboardShortcut("h", modifiers: [.command, .shift])
+                Divider()
                 Button("Bigger Text") { uiScale = UIScale.stepped(uiScale, by: 0.1) }
                     .keyboardShortcut("+")
                 Button("Smaller Text") { uiScale = UIScale.stepped(uiScale, by: -0.1) }
@@ -99,19 +108,56 @@ enum UIScale {
     }
 }
 
-extension SkillProgress.Unlock {
-    var title: String {
-        switch self {
-        case .freeTiming: return "Free bass-swap timing"
-        case .cue: return "CUE buttons"
+/// The level-up screen: the level just passed, and what the next one adds and takes away.
+struct LevelUpView: View {
+    @EnvironmentObject var m: AppModel
+    let level: Int
+    let next: Int?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                Image(systemName: "star.fill").foregroundColor(TJ.gold)
+                Cap(text: "Level \(level) passed")
+            }
+            if let n = next {
+                let lv = GameLevel.level(n), ch = lv.changes
+                Text("Level \(n): \(lv.title)").font(.tj(20, weight: .heavy))
+                if !ch.ladder.isEmpty || !ch.added.isEmpty {
+                    change("New", TJ.mint, ch.ladder.map { "\($0.title): \($0.line)" } + ch.added.map { "\($0.title): \($0.line)" })
+                }
+                if !ch.removed.isEmpty {
+                    change("Gone", TJ.rose, ch.removed.map { "\($0.title): \($0.line)" })
+                }
+                Text("To pass it: \(lv.goalText).").font(.tj(12.5)).foregroundColor(TJ.mute)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Spacer()
+                    Button("Stay on level \(level)") { m.levelUp = nil }.tjButton(TJ.mute).keyboardShortcut(.cancelAction)
+                    Button("Start level \(n)") { m.levelUp = nil; m.startLevel(n) }
+                        .tjButton(TJ.gold, filled: true).keyboardShortcut(.defaultAction)
+                }
+            } else {
+                Text("You've passed every level").font(.tj(20, weight: .heavy))
+                Text("More levels are coming: the mixer, beatmatching by ear, and cue points and loops. Until then, set things up your way in **Free practice**, or replay any level.")
+                    .font(.tj(12.5)).foregroundColor(TJ.mute).fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Spacer()
+                    Button("Close") { m.levelUp = nil }.tjButton(TJ.gold, filled: true).keyboardShortcut(.defaultAction)
+                }
+            }
         }
+        .padding(22)
+        .frame(width: 460)
+        .modalStyle(TJ.gold)
     }
 
-    /// What changed, in a line, when it's unlocked.
-    var unlockedLine: String {
-        switch self {
-        case .freeTiming: return "Your Flicks can land when you make them, not on the next bar."
-        case .cue: return "Each deck has a CUE button now, to set your own starting points."
+    private func change(_ title: String, _ color: Color, _ lines: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title.uppercased()).font(.tj(10.5, weight: .heavy)).tracking(1).foregroundColor(color)
+            ForEach(lines, id: \.self) { line in
+                Text("• " + line).font(.tj(12.5)).fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }
@@ -233,12 +279,11 @@ struct ContentView: View {
         // Decks, timeline and mixer on top; the library table fills the rest; status line last.
         VStack(alignment: .leading, spacing: 10) {
             mainColumn
-            // The library, with the last handoff's scorecard beside it once there is one.
+            // The library, with the level's lesson or the last scorecard beside it.
             HStack(alignment: .top, spacing: 10) {
-                // The library gives up width (its text columns narrow) so the scorecard always fits.
+                // The library gives up width (its text columns narrow) so the side column always fits.
                 LibraryView().frame(minWidth: 0, maxWidth: .infinity)
-                if m.scoring { scoringCard.frame(width: 340).layoutPriority(1) }
-                else if let r = m.lastReport { scorecard(r).frame(width: 340).layoutPriority(1) }
+                sideColumn
             }
             .frame(minHeight: 170, maxHeight: .infinity)
             if let ch = m.practiceChapter { practiceBar(ch) }
@@ -248,6 +293,10 @@ struct ContentView: View {
         .padding(.bottom, 8)
         .padding(.top, 4)
         .background(TJ.bg)
+        // The start screen waits under the splash, so the splash fades straight into it.
+        .overlay {
+            if m.showStart { StartView().transition(.opacity) }
+        }
         .overlay {
             if showSplash { SplashView().transition(.opacity) }
         }
@@ -261,6 +310,89 @@ struct ContentView: View {
         .coordinateSpace(name: tooltipSpace)
         .overlay(TooltipLayer())
     }
+
+    /// Beside the library. Game mode: the level's lesson, or the last scorecard until the next
+    /// track is loaded. Free practice: the scorecard, as before.
+    @ViewBuilder var sideColumn: some View {
+        if m.progression.mode == .game {
+            if !m.scoring, let r = m.lastReport { scorecard(r).frame(width: 340).layoutPriority(1) }
+            else { lessonPanel.frame(width: 340).layoutPriority(1) }
+        } else if m.scoring {
+            scoringCard.frame(width: 340).layoutPriority(1)
+        } else if let r = m.lastReport {
+            scorecard(r).frame(width: 340).layoutPriority(1)
+        }
+    }
+
+    /// The level being played, as a lesson: what the skill is, the steps (ticked off as you do
+    /// them), the goal, and the way to the guide chapter that explains it in full.
+    var lessonPanel: some View {
+        let g = m.progression, lv = g.level
+        let counting = g.playing == g.reached && !g.finished
+        return Panel(color: TJ.gold, fillHeight: true) {
+            HStack(spacing: 8) {
+                Image(systemName: "gamecontroller.fill").foregroundColor(TJ.gold)
+                Text("Level \(lv.number) · \(lv.title)").font(.tj(11, weight: .heavy)).tracking(1).textCase(.uppercase)
+                    .foregroundColor(TJ.gold).lineLimit(1).minimumScaleFactor(0.8)
+                Spacer(minLength: 4)
+                InfoTip(lv.help)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(LocalizedStringKey(lv.intro)).font(.tj(12.5)).foregroundColor(Color.white.opacity(0.85))
+                        .fixedSize(horizontal: false, vertical: true)
+                    ForEach(Array(m.lessonSteps.enumerated()), id: \.offset) { k, step in
+                        let done = k < m.lessonDone, now = k == m.lessonDone
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Group {
+                                if done { Image(systemName: "checkmark").font(.tj(10, weight: .heavy)) }
+                                else { Text("\(k + 1)").font(.tj(10.5, weight: .heavy)) }
+                            }
+                            .foregroundColor(done || now ? .black : TJ.mute)
+                            .frame(width: 18, height: 18)
+                            .background(RoundedRectangle(cornerRadius: 4).fill(done ? TJ.mint : now ? TJ.gold : .clear))
+                            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(done ? TJ.mint : now ? TJ.gold : TJ.mute, lineWidth: 1.5))
+                            Text(LocalizedStringKey(step.text)).font(.tj(12.5, weight: now ? .semibold : .regular))
+                                .foregroundColor(done ? TJ.mute : now ? .white : Color.white.opacity(0.6))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if m.scoring {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small).tint(TJ.sky)
+                    Text("Scoring this handoff").font(.tj(11.5, weight: .semibold)).foregroundColor(TJ.sky)
+                }
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                if lv.goal.isChecklist {
+                    Text(counting ? "Do every step to pass this level." : "Replaying: the checklist doesn't count.")
+                        .font(.tj(12)).foregroundColor(TJ.mute)
+                } else if counting {
+                    Text("Goal: \(g.count(lv.number)) of \(lv.goal.handoffs) \(lv.goalLine)")
+                        .font(.tj(12)).foregroundColor(TJ.mute).monospacedDigit().fixedSize(horizontal: false, vertical: true)
+                    ProgressView(value: Double(g.count(lv.number)), total: Double(lv.goal.handoffs)).tint(TJ.gold)
+                } else {
+                    Text(g.finished && g.playing == g.reached ? "Every level passed. Play on!" : "Replaying: handoffs here don't count. Level \(g.reached) does.")
+                        .font(.tj(12)).foregroundColor(TJ.mute).fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(spacing: 6) {
+                    if lv.practiceTracks {
+                        Button { m.setUpPractice() } label: { Label("Practice tracks", systemImage: "arrow.counterclockwise") }
+                            .tjButton(TJ.sky)
+                            .tip("**Practice tracks**: stop, and set two tracks up for a handoff: the tracks loaded (or two that fit from your library), one four phrases from its end, the other at bar 1. Press **Space** to start.")
+                    }
+                    Spacer(minLength: 0)
+                    Button { m.openGuide(at: lv.guideChapter) } label: { Label("Read more", systemImage: "book") }
+                        .tjButton(TJ.gold)
+                        .tip("**Read more**: the guide chapter that explains this level in full.")
+                }
+            }
+        }
+    }
+
 
     @AppStorage(SettingsKey.timelineBars) private var timelineBars = 12
     @AppStorage(SettingsKey.timelineLineUp) private var lineUp = false
@@ -313,13 +445,13 @@ struct ContentView: View {
 
                             **The gold line** marks where the incoming track starts. **Dashed** means it isn't cued yet: it shows where **Next phrase** would start it (on the next phrase line), or **Play all** with both decks stopped (at the white line). **Click the timeline** (or press **Next phrase**) to start it there.
 
-                            **A stopped track** is drawn as it will play, starting at the gold line; what comes before its start spot isn't drawn, because it won't play. **Drag its waveform** to choose which part starts on the line.
+                            **A stopped track** is drawn as it will play, starting at the gold line; what comes before its start spot is **grey**, because it won't play. **Drag the waiting track** left or right to slide it against the playing one: dragged right, it comes in later and **starts there by itself**; dragged left of where it could start, it starts later in its own track instead.
 
                             **Colour**: bright for the **bass**, the lighter outline for everything else.
 
                             **Zoom**: **12 bars** to see the beats; **32**, **64** or **128** to see a whole blend, one track's outro over the other's intro. With both decks stopped, the tracks line up as **Play all** will start them, so you can see where the new track's intro and bass fall before you press it.
 
-                            **Jog**: drag a **stopped** deck's waveform left or right to move through it. When you let go it snaps to the nearest **beat** at 12 bars, the nearest **bar** at 32, and the nearest **phrase** at 64 or 128. Press **CUE** there to make it the cue point, or **PLAY** to start from there. A playing deck can't be dragged, so it never slips out of sync.
+                            **Jog**: with both decks stopped, drag the playing track's waveform left or right to move through it. When you let go it snaps to the nearest **beat** at 12 bars, the nearest **bar** at 32, and the nearest **phrase** at 64 or 128. Press **CUE** there to make it the cue point, or **PLAY** to start from there. A playing deck can't be dragged, so it never slips out of sync.
 
                             **Line up**: switch to it to drag the waiting track under the playing one and plan where it comes in. A planned start shows here as a solid gold line.
                             """
@@ -327,9 +459,11 @@ struct ContentView: View {
     static let lineUpHelp = """
         **Line up**: both whole tracks, one above the other, on the playing track's bars. Anything stacked vertically plays at the same moment.
 
-        **Drag the waiting track** left or right to choose the bar it starts on; it snaps to phrase lines. The gold line and its label say where. When the playing track gets there, the waiting track **starts by itself**, synced, from its start spot. Until you drag it, a dimmed suggestion shows four phrases before the end.
+        **Drag the waiting track** left or right to choose the bar it starts on; it snaps to phrase lines. The gold line and its label say where. When the playing track gets there, the waiting track **starts by itself**, synced, from its start spot. Until you drag it, it's drawn dimmed: as a suggestion four phrases before the end, or, from level 4, at the earliest spot it could start, for you to place.
 
-        **Further left** than the playing track allows (it can't start in the part that has already played), it keeps sliding and starts **later in its own track**: the part that would have played already is skipped. Drag it back to undo that.
+        It **slides freely** both ways. **Further left** than the playing track allows (it can't start in the part that has already played), it starts **later in its own track**: the part it skips is drawn grey. Drag it back to undo that. **Past the playing track's end**, it comes in after that track has run out, so there's nothing to blend with.
+
+        **Both decks stopped**: drag the waiting track left until it starts **before** the other one, and it **goes first**. Let go and the two swap roles: it becomes the playing track, and the other comes in on the bar where you lined it up.
 
         Line its **intro** up under the playing track's **outro**, so its bass comes in as the other's goes.
 
@@ -348,7 +482,7 @@ struct ContentView: View {
             }
             Panel(color: TJ.sky) {
                 Group {
-                    if lineUp { LineUpView(mix: m.mix) }
+                    if lineUp { LineUpView(mix: m.mix, suggest: m.has(.startSuggestion)) }
                     else { DeckTimeline(mix: m.mix, beatsVisible: Double(timelineBars * 4)) }
                 }
                 .frame(height: 116)   // two compact lanes; the rest of the window goes to the mixer and library
@@ -404,12 +538,11 @@ struct ContentView: View {
         }
     }
 
-    /// After a handoff at the handoff level: each check passed or missed, progress towards the
-    /// next unlock, and anything this handoff unlocked.
+    /// After a handoff at the handoff level: each check passed or missed, and how it counted
+    /// towards the current level.
     func scorecard(_ r: HandoffReport) -> some View {
         let color = r.clean ? TJ.mint : TJ.gold
         let passed = r.checks.filter(\.passed).count
-        let next = SkillProgress.Unlock.allCases.first { !m.progress.isUnlocked($0) }
         return Panel(color: color, fillHeight: true) {
             HStack(spacing: 8) {
                 Image(systemName: r.clean ? "checkmark.seal.fill" : "list.bullet.clipboard").foregroundColor(color)
@@ -417,29 +550,12 @@ struct ContentView: View {
                     .font(.tj(11, weight: .heavy)).tracking(1).textCase(.uppercase).foregroundColor(color)
                     .lineLimit(1).minimumScaleFactor(0.8)
                 Spacer(minLength: 4)
-                Button { m.lastReport = nil; m.newUnlocks = [] } label: { Image(systemName: "xmark") }
+                Button { m.lastReport = nil; m.lastOutcome = nil } label: { Image(systemName: "xmark") }
                     .tjButton(TJ.mute)
                     .tip("**Close** the scorecard. The next handoff brings a new one.")
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 9) {
-                    ForEach(m.newUnlocks, id: \.self) { u in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Label("Unlocked: \(u.title)", systemImage: "lock.open.fill")
-                                .font(.tj(13, weight: .bold)).foregroundColor(TJ.gold)
-                            Text(u.unlockedLine).font(.tj(12)).foregroundColor(TJ.mute)
-                                .fixedSize(horizontal: false, vertical: true)
-                            if u == .freeTiming, m.ladder.timing != .free {
-                                Button("Switch to Free") { m.setLevel(.free) }
-                                    .tjButton(TJ.gold, filled: true)
-                                    .tip("**Free timing**: from now on a Flick lands the moment you make it. Step back to **Snap** any time in **Settings → Your skills**.")
-                            }
-                        }
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(TJ.gold.opacity(0.1)))
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(TJ.gold, lineWidth: 1.5))
-                    }
                     ForEach(Array(r.checks.enumerated()), id: \.offset) { k, c in
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Image(systemName: c.passed ? "checkmark.circle.fill" : "xmark.circle.fill")
@@ -464,18 +580,24 @@ struct ContentView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            if let o = m.lastOutcome { outcomeLine(o) }
+        }
+    }
+
+    /// How the handoff counted towards the level.
+    @ViewBuilder func outcomeLine(_ o: Progression.Outcome) -> some View {
+        switch o {
+        case .counted(let level, let count, let goal):
             VStack(alignment: .leading, spacing: 5) {
-                if let next {
-                    Text("\(m.progress.cleanHandoffs) of \(next.cleanHandoffsNeeded) clean handoffs to unlock \(next.title)")
-                        .font(.tj(12)).foregroundColor(TJ.mute).monospacedDigit()
-                    ProgressView(value: Double(min(m.progress.cleanHandoffs, next.cleanHandoffsNeeded)),
-                                 total: Double(next.cleanHandoffsNeeded))
-                        .tint(TJ.mint)
-                } else {
-                    Text("\(m.progress.cleanHandoffs) clean handoffs. Everything is unlocked.")
-                        .font(.tj(12)).foregroundColor(TJ.mute).monospacedDigit()
-                }
+                Text("Counts towards level \(level): \(count) of \(goal)")
+                    .font(.tj(12, weight: .semibold)).foregroundColor(TJ.gold).monospacedDigit()
+                ProgressView(value: Double(count), total: Double(goal)).tint(TJ.gold)
             }
+        case .passed(let level, _):
+            Label("Level \(level) passed!", systemImage: "star.fill")
+                .font(.tj(12.5, weight: .bold)).foregroundColor(TJ.gold)
+        case .notCounted(let why):
+            Text(why).font(.tj(12)).foregroundColor(TJ.mute).fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -525,6 +647,10 @@ struct ContentView: View {
                 Text(m.status).font(.tj(11)).foregroundColor(TJ.mute).lineLimit(1)
                 Spacer()
                 connectedIndicator
+                levelBadge
+                Button { withAnimation(.easeOut(duration: 0.3)) { m.showStart = true } } label: { Image(systemName: "house") }
+                    .tjButton(TJ.mute)
+                    .tip("**Start screen**: switch between **Game mode** and **Free practice**. The music keeps playing.\n\nShortcut: **⇧⌘H**")
                 Button { m.showGuide = true } label: { Label("Guide", systemImage: "book") }
                     .tjButton(TJ.gold)
                     .tip("**DJ Guide**: learn DJing step by step, one technique at a time.\n\nShortcut: **⌘?**")
@@ -532,6 +658,45 @@ struct ContentView: View {
                     .tjButton(TJ.mute)
                     .tip("**Settings**: connect a phone, text size, library folder, playback options and more.\n\nShortcut: **⌘,**")
             }
+    }
+
+    /// The level being played and its goal, or Free practice. Opens Settings → Levels.
+    var levelBadge: some View {
+        let g = m.progression
+        let lv = g.level
+        let text: String
+        var fraction: Double?
+        if g.mode == .free {
+            text = "Free practice"
+        } else if g.playing < g.reached {
+            text = "Level \(lv.number) · \(lv.title) · replay"
+        } else if g.finished {
+            text = "Level \(lv.number) · every level passed"
+        } else if lv.goal.isChecklist {
+            text = "Level \(lv.number) · \(lv.title) · \(m.lessonDone) of \(m.lessonSteps.count) steps"
+            fraction = Double(m.lessonDone) / Double(max(1, m.lessonSteps.count))
+        } else {
+            text = "Level \(lv.number) · \(lv.title) · \(g.count(lv.number)) of \(lv.goal.handoffs)"
+            fraction = Double(g.count(lv.number)) / Double(lv.goal.handoffs)
+        }
+        let color = g.mode == .free ? TJ.sky : TJ.gold
+        return Button { m.openSettings(.skills) } label: {
+            HStack(spacing: 6) {
+                Image(systemName: g.mode == .free ? "slider.horizontal.3" : "gamecontroller.fill")
+                Text(text).lineLimit(1).monospacedDigit()
+                if let f = fraction {
+                    ZStack(alignment: .leading) {
+                        RoundedRectangle(cornerRadius: 2).fill(color.opacity(0.25))
+                        RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 40 * max(0.04, f))
+                    }
+                    .frame(width: 40, height: 4)
+                }
+            }
+        }
+        .tjButton(color)
+        .tip(g.mode == .free
+             ? "**Free practice**: everything set up your way; handoffs don't count towards levels.\n\nClick for **Game mode** and your levels."
+             : "**Level \(lv.number): \(lv.title)**. To pass it: \(lv.goalText).\n\nClick to see every level, replay one, or switch to **Free practice**.")
     }
 
     func deckCard(_ i: Int) -> some View {
@@ -563,7 +728,7 @@ struct ContentView: View {
             }
             DeckPosition(mix: m.mix, deck: i, color: TJ.deck(i))
             HStack {
-                if !isOut {
+                if !isOut, m.has(.cueMatch) {
                     Button { m.cueMatch() } label: { Label("Cue a match", systemImage: "wand.and.stars") }
                         .disabled(!m.canCueMatch).tjButton(TJ.deck(i))
                         .tip("**Cue a match**: load a track from your library that blends with the outgoing one: a tempo within 6%, and a key that sits next to it on the Camelot wheel when there is one.\n\nIt goes on this deck at bar 1, ready for **Next phrase**. Press again for a different one; each press replaces the track on this deck.")
@@ -588,8 +753,8 @@ struct ContentView: View {
                                       : "**Headphones**: hear this deck in your headphones, even while it's silent in the speakers.\n\nUse it to check the next track before you bring it in.")
                 }
                 // CDJ-style transport: CUE, PLAY/PAUSE, then SYNC on the incoming deck. The master is named in the role label.
-                // CUE is earned with clean handoffs (see SkillProgress); until then Go practice places the tracks.
-                if m.progress.isUnlocked(.cue) {
+                // CUE comes with level 3 in Game mode (see GameLevel); until then Go practice places the tracks.
+                if m.has(.cueButtons) {
                 CueButton(color: TJ.deck(i), enabled: d.bpm != nil,
                           onDown: { m.cueDown(i) }, onUp: { m.cueUp(i) })
                     .tip(d.playing ? "**CUE**: jump back to the **cue point** and pause."

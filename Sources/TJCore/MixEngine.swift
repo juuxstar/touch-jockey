@@ -117,9 +117,9 @@ public final class MixEngine {
         AudioUnitSetProperty(router.audioUnit, kAudioUnitProperty_ElementCount, kAudioUnitScope_Output, 0, &outputs, 4)
         for n in [programBus, cueBus, headProgram, headBus, router] as [AVAudioNode] { engine.attach(n) }
         for (i, d) in decks.enumerated() { d.attach(to: engine, program: programBus, cue: cueBus, bus: AVAudioNodeBus(i)) }
-        // Wire each deck with a default format so the engine can start before any track is loaded.
-        let fmt = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 2)!
-        for d in decks { d.connect(in: engine, format: fmt) }
+        // Wire each deck at the chain format so the engine can start before any track is loaded.
+        for d in decks { d.wire(in: engine) }
+        wireBuses()
         wireOutputs()
         applyGains()
         applyCue()
@@ -157,21 +157,30 @@ public final class MixEngine {
         applyRouting()
     }
 
-    /// Connects the buses and the router for the current output device's channel count.
-    private func wireOutputs() {
-        let hw = hardwareFormat
-        let sr = hw.sampleRate > 0 ? hw.sampleRate : 48_000
-        let n = max(1, Int(hw.channelCount))
-        let stereo = AVAudioFormat(standardFormatWithSampleRate: sr, channels: 2)!
-        let out = n > 2 ? AVAudioFormat(standardFormatWithSampleRate: sr, channelLayout: AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | UInt32(n))!)
-                        : AVAudioFormat(standardFormatWithSampleRate: sr, channels: AVAudioChannelCount(n))!
+    /// Wires the buses into the router once, at the decks' chain format. They never change with
+    /// the device: re-connecting a mixer's output into another mixer after the engine has handled a
+    /// device change trips an AVAudioEngine assertion (WillDisconnectFromMixer), an uncatchable crash.
+    private func wireBuses() {
+        let stereo = Deck.chainFormat
         engine.connect(programBus, to: [AVAudioConnectionPoint(node: router, bus: 0), AVAudioConnectionPoint(node: headProgram, bus: 0)],
                        fromBus: 0, format: stereo)
         engine.connect(headProgram, to: headBus, fromBus: 0, toBus: 0, format: stereo)
         engine.connect(cueBus, to: headBus, fromBus: 0, toBus: 1, format: stereo)
         engine.connect(headBus, to: router, fromBus: 0, toBus: 1, format: stereo)
-        engine.connect(router, to: engine.mainMixerNode, format: out)
-        engine.connect(engine.mainMixerNode, to: engine.outputNode, format: out)
+    }
+
+    /// Connects the router's output for the current output device: one channel per device
+    /// channel, at the chain's rate; the main mixer converts to the device's rate.
+    private func wireOutputs() {
+        let hw = hardwareFormat
+        let sr = hw.sampleRate > 0 ? hw.sampleRate : 48_000
+        let n = max(1, Int(hw.channelCount))
+        func format(_ rate: Double) -> AVAudioFormat {
+            n > 2 ? AVAudioFormat(standardFormatWithSampleRate: rate, channelLayout: AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | UInt32(n))!)
+                  : AVAudioFormat(standardFormatWithSampleRate: rate, channels: AVAudioChannelCount(n))!
+        }
+        engine.connect(router, to: engine.mainMixerNode, format: format(Deck.chainFormat.sampleRate))
+        engine.connect(engine.mainMixerNode, to: engine.outputNode, format: format(sr))
     }
 
     /// The output device's own format, every channel. (`outputNode.outputFormat` reports only the
@@ -350,6 +359,26 @@ public final class MixEngine {
 
     /// Plans the incoming track's start at the outgoing deck's beat `beat` (no earlier than
     /// `earliestEntry`), or drops the plan with nil. Ignored while the incoming deck plays.
+    /// With both decks stopped, makes the other deck the outgoing one: it plays first, and the
+    /// deck that was outgoing waits to come in. The lanes go over to the new outgoing deck, and at
+    /// the mixer level the EQs, faders and crossfader swap sides too, so it's the one heard. Any
+    /// plan is dropped (the caller plans the new incoming deck). Does nothing while a deck plays.
+    public func swapRoles() {
+        guard decks.allSatisfy({ !$0.isPlaying }) else { return }
+        coach.cancel()
+        outgoing = incoming
+        plannedEntry = nil
+        incomingStartBeat = nil
+        for b in Band.allCases { lanes[b] = laneEnd(forDeck: outgoing); rampGeneration[b, default: 0] += 1 }
+        if mixerMode {
+            eq.swapAt(0, 1)
+            volumes.swapAt(0, 1)
+            crossfader = 1 - crossfader
+        }
+        applyGains()
+        onChange?()
+    }
+
     public func planIncoming(atBeat beat: Double?) {
         guard let beat else {
             if plannedEntry != nil { plannedEntry = nil; onChange?() }

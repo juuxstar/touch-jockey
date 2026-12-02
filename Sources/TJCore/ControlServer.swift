@@ -1,4 +1,5 @@
 import Foundation
+import SystemConfiguration
 import Network
 
 /// Serves the web surface over HTTP and talks to connected surfaces over a WebSocket.
@@ -163,23 +164,43 @@ public final class ControlServer {
 
     // MARK: Address
 
+    /// The Mac's Bonjour name, such as `tomas-macbook-pro.local`, for the connect URL.
+    ///
+    /// Phones find the Mac by this name on any network that allows Bonjour, whatever its IP
+    /// address is now. That matters for the iPhone home-screen app: it's tied to the address it
+    /// was added from, so added from the name it keeps working when the Mac's IP changes, and
+    /// added from an IP it stops working. Nil if the Mac has no local host name.
+    public static func bonjourName() -> String? {
+        guard let name = SCDynamicStoreCopyLocalHostName(nil) as String?, !name.isEmpty else { return nil }
+        return name.lowercased() + ".local"
+    }
+
     /// The Mac's LAN IPv4 address, for the connect URL.
+    ///
+    /// An iPhone's Personal Hotspot (172.20.10.x) wins over everything else: it's the
+    /// fallback for networks that block devices from reaching each other, and the Mac
+    /// may be on the hotspot over USB while Wi-Fi (en0) is still on the blocked network.
+    /// Then Wi-Fi (en0), then any other wired or USB interface. Self-assigned
+    /// 169.254.x addresses are skipped: nothing can reach them.
     public static func lanAddress() -> String? {
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return nil }
         defer { freeifaddrs(ifaddr) }
-        var fallback: String?
+        var wifi: String?
+        var other: String?
         for p in sequence(first: first, next: { $0.pointee.ifa_next }) {
             let ifa = p.pointee
-            guard let sa = ifa.ifa_addr, sa.pointee.sa_family == UInt8(AF_INET) else { continue }
+            guard let sa = ifa.ifa_addr, sa.pointee.sa_family == UInt8(AF_INET),
+                  ifa.ifa_flags & UInt32(IFF_UP) != 0 else { continue }
             let name = String(cString: ifa.ifa_name)
             guard name.hasPrefix("en") else { continue }
             var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
             getnameinfo(sa, socklen_t(sa.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST)
             let addr = String(cString: host)
-            if name == "en0" { return addr }
-            fallback = fallback ?? addr
+            if addr.hasPrefix("169.254.") { continue }
+            if addr.hasPrefix("172.20.10.") { return addr }
+            if name == "en0" { wifi = wifi ?? addr } else { other = other ?? addr }
         }
-        return fallback
+        return wifi ?? other
     }
 }

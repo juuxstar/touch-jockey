@@ -57,18 +57,35 @@ final class AppModel: ObservableObject {
     @Published var cueMix = 0.5
     @Published var speakers: AudioOutputs.Device?
     @Published var headphones: AudioOutputs.Device?
-    /// The user's level per technique (the learning ladder), saved in UserDefaults.
+    /// The level per technique the engine runs with: set by the Game mode level or by the
+    /// Free practice setup (see `progression`).
     @Published var ladder = SkillLadder()
-    /// What the user has shown they can do, and what it has unlocked. Saved in UserDefaults.
-    @Published private(set) var progress = SkillProgress()
+    /// Game mode or Free practice, the levels reached, and the Free practice setup. Saved in UserDefaults.
+    @Published private(set) var progression = Progression()
+    /// Per deck: its track was chosen by Cue a match or Go practice, not by the user.
+    private var pickedByAssist = [false, false]
+    /// The new track of the handoff being scored, as it was when the handoff began.
+    private var scoringContext: HandoffContext?
+    /// The level's lesson steps, ticked off from what the app sees (see `LessonTracker`).
+    private var tracker = LessonTracker(steps: [])
+    /// How many of the lesson's steps are done, for the lesson panel.
+    @Published private(set) var lessonDone = 0
+    /// Handoffs scored this session; the lesson's "finish" step watches it.
+    private var handoffsScored = 0
     /// The last handoff's scorecard, shown until dismissed or replaced by the next one.
     @Published var lastReport: HandoffReport?
     /// A handoff is under way and being scored; its scorecard comes when it finishes.
     @Published var scoring = false
     /// Where the incoming track is planned to start (an outgoing beat), set in the line-up view.
     @Published var plannedEntry: Double?
-    /// What that handoff unlocked, if anything.
-    @Published var newUnlocks: [SkillProgress.Unlock] = []
+    /// How that handoff counted towards the current level.
+    @Published var lastOutcome: Progression.Outcome?
+    /// A level just passed: the level-up screen shows until dismissed.
+    @Published var levelUp: (level: Int, next: Int?)?
+    /// The start screen (Game mode or Free practice) covers the window. Up at every launch.
+    @Published var showStart = true { didSet { if !showStart { startSeen = true } } }
+    /// A mode has been chosen this session, so the start screen offers a way back to the decks.
+    @Published private(set) var startSeen = false
     @Published var beat: Double?
     @Published var surfaces = 0
     /// Surfaces that said hello, in the order they connected.
@@ -76,7 +93,11 @@ final class AppModel: ObservableObject {
     /// Assignments by device id, kept while the app runs so a phone that reloads gets its deck back.
     private var assignments: [String: DeckAssignment] = [:]
     @Published var status = "Load a track into each deck."
+    /// The address phones use, by the Mac's Bonjour name (`ControlServer.bonjourName`), so a
+    /// home-screen app added from it survives the Mac's IP changing. Nil without a network.
     @Published var connectURL: String?
+    /// The same by IP address, for networks where the name doesn't work.
+    @Published var connectIPURL: String?
 
     /// Which surface currently has a finger on each control (touch ownership). Keys are
     /// control ids: a lane's band ("low"), "eq:A:low", "vol:B" or "xfade".
@@ -89,13 +110,26 @@ final class AppModel: ObservableObject {
     /// Held while a deck plays and Keep Mac awake is on, so the display doesn't sleep mid-set.
     private var awakeActivity: NSObjectProtocol?
 
+    /// The addresses phones use to open the touch surface. Re-read every 2 s, so they follow
+    /// the Mac when it changes network, for example onto a phone's hotspot.
+    private func refreshConnectURL() {
+        guard let server else { return }
+        let ip = ControlServer.lanAddress().map { "http://\($0):\(server.httpPort)" }
+        // Only with a network: the name alone is no use when nothing can reach the Mac.
+        let named = ip == nil ? nil : ControlServer.bonjourName().map { "http://\($0):\(server.httpPort)" } ?? ip
+        if named != connectURL { connectURL = named }
+        let fallback = named == ip ? nil : ip
+        if fallback != connectIPURL { connectIPURL = fallback }
+    }
+
     init() {
-        // Space bar = Play all, unless someone is typing in a field or a sheet (Settings, Guide) is open.
+        // Space bar = Play all, unless someone is typing in a field, a sheet (Settings, Guide) is open,
+        // or the start screen is up.
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
             guard let self, e.keyCode == 49, !e.isARepeat,
                   e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
                   let w = e.window, w.attachedSheet == nil, w.sheetParent == nil,
-                  !(w.firstResponder is NSText) else { return e }
+                  !(w.firstResponder is NSText), !self.showStart else { return e }
             if self.canPlayAll { self.playAll() }
             return nil
         }
@@ -110,7 +144,7 @@ final class AppModel: ObservableObject {
         do {
             try server.start()
             self.server = server
-            if let ip = ControlServer.lanAddress() { connectURL = "http://\(ip):\(server.httpPort)" }
+            refreshConnectURL()
         } catch {
             status = "Control server failed to start: \(error.localizedDescription)"
         }
@@ -120,18 +154,17 @@ final class AppModel: ObservableObject {
         let sync = SettingsKey.bool(SettingsKey.syncOnByDefault, default: true)
         mix.setSync(sync)
         syncOn = sync
-        let saved = UserDefaults.standard.dictionary(forKey: SettingsKey.skillLadder) as? [String: String] ?? [:]
-        var ladder = SkillLadder(dictionary: saved)
-        if let p = UserDefaults.standard.dictionary(forKey: SettingsKey.skillProgress) {
-            progress = SkillProgress(dictionary: p)
+        let defaults = UserDefaults.standard
+        if let p = defaults.dictionary(forKey: SettingsKey.progression) {
+            progression = Progression(dictionary: p)
         } else {
-            // From before unlocks: whatever level someone already chose, they keep.
-            if ladder.timing == .free { progress.grant(.freeTiming) }
-            if ladder.timing == .free || ladder.blend == .mixer { progress.grant(.cue) }
-            saveProgress()
+            // From before Game mode: the ladder they chose becomes their Free practice setup.
+            progression = .migrating(ladder: defaults.dictionary(forKey: SettingsKey.skillLadder) as? [String: String] ?? [:],
+                                     oldProgress: defaults.dictionary(forKey: SettingsKey.skillProgress))
+            saveProgression()
         }
-        if !progress.allows(ladder.timing) { ladder.set(.snap) }
-        mix.setLadder(ladder)
+        mix.setLadder(progression.setup.ladder)
+        tracker = LessonTracker(steps: progression.level.steps)
         mix.setCueMix(UserDefaults.standard.object(forKey: SettingsKey.cueMix) as? Double ?? 0.5)
         let ud = UserDefaults.standard
         if ud.string(forKey: SettingsKey.speakersDevice) != nil || ud.string(forKey: SettingsKey.headphonesDevice) != nil {
@@ -162,13 +195,20 @@ final class AppModel: ObservableObject {
 
     // MARK: Window actions
 
+    /// Opens the guide at a chapter (its file name without ".md").
+    func openGuide(at chapter: String) {
+        UserDefaults.standard.set(chapter, forKey: GuideKey.current)
+        showGuide = true
+    }
+
     /// Shows the Settings sheet, on `section` if given, otherwise where it was last left.
     func openSettings(_ section: SettingsSection? = nil) {
         if let section { settingsSection = section }
         showSettings = true
     }
 
-    func load(_ url: URL, into deck: Int, then done: ((Bool) -> Void)? = nil) {
+    /// Loads a track. `assisted`: Cue a match or Go practice chose it, so it doesn't count as the user's own pick.
+    func load(_ url: URL, into deck: Int, assisted: Bool = false, then done: ((Bool) -> Void)? = nil) {
         decks[deck].loading = true
         status = "Analysing \(url.deletingPathExtension().lastPathComponent)…"
         mix.load(url: url, into: deck) { [weak self] result in
@@ -177,6 +217,9 @@ final class AppModel: ObservableObject {
             switch result {
             case .success(let g):
                 self.loadedPaths[deck] = url.path
+                self.pickedByAssist[deck] = assisted
+                // A new track for the next handoff: the last scorecard gives way to the lesson.
+                if deck == self.mix.incoming, self.progression.mode == .game { self.lastReport = nil; self.lastOutcome = nil }
                 self.library.noteLoaded(path: url.path, bpm: g.bpm, confidence: g.confidence, key: self.mix.decks[deck].key)
                 self.decks[deck].bpmUnsure = g.confidence < 0.25
                 self.status = String(format: "Deck %@: %.2f BPM, first downbeat at %.2fs.", self.mix.decks[deck].name, g.bpm, g.firstBeat)
@@ -225,8 +268,8 @@ final class AppModel: ObservableObject {
         if loadedPaths[out] != pair.0.path { waiting += 1 }
         if loadedPaths[inc] != pair.1.path { waiting += 1 }
         if waiting == 0 { waiting = 1; finished(true); return }
-        if loadedPaths[out] != pair.0.path { load(pair.0.url, into: out, then: finished) }
-        if loadedPaths[inc] != pair.1.path { load(pair.1.url, into: inc, then: finished) }
+        if loadedPaths[out] != pair.0.path { load(pair.0.url, into: out, assisted: true, then: finished) }
+        if loadedPaths[inc] != pair.1.path { load(pair.1.url, into: inc, assisted: true, then: finished) }
     }
 
     /// Library tracks good enough to mix with: a confident BPM and at least three minutes long
@@ -320,7 +363,7 @@ final class AppModel: ObservableObject {
         if let ka = d.key, let kb = pick.key {
             keyNote = ["blends with", "two steps from", "clashes with"][MusicalKey.compatibility(ka, kb)] + " \(ka)"
         } else { keyNote = "key unknown" }
-        load(pick.url, into: inc) { [weak self] ok in
+        load(pick.url, into: inc, assisted: true) { [weak self] ok in
             guard let self, ok else { return }
             self.status = String(format: "Deck %@: %@, %.1f BPM, key %@ (%@). Press Next phrase to bring it in.",
                                  self.mix.decks[inc].name, pick.title, pick.bpm ?? 0, pick.key ?? "?", keyNote)
@@ -381,33 +424,123 @@ final class AppModel: ObservableObject {
     func setVolume(_ deck: Int, _ v: Double) { mix.setVolume(deck: deck, v) }
     func setCrossfader(_ v: Double) { mix.setCrossfader(v) }
 
-    /// Moves one technique to a level, and remembers it. Phones follow on the next state broadcast.
-    func setLevel(_ level: SkillLevel) {
-        guard progress.allows(level) else { return }
-        mix.setLevel(level)
-        UserDefaults.standard.set(mix.ladder.dictionary, forKey: SettingsKey.skillLadder)
-        owners.removeAll()   // the controls on the phones change; nobody holds the new ones yet
+    // MARK: Game mode and Free practice
+
+    /// What's on now: the level's assists in Game mode, the user's own in Free practice.
+    var assists: Set<Assist> { progression.setup.assists }
+    func has(_ a: Assist) -> Bool { assists.contains(a) }
+
+    /// Plays an open level in Game mode, and sets up practice tracks if it wants them and
+    /// nothing is playing.
+    func startLevel(_ n: Int) {
+        changeProgression { $0.play(n) }
+        lastReport = nil; lastOutcome = nil
+        if progression.level.practiceTracks, !mix.decks.contains(where: { $0.isPlaying }) { setUpPractice() }
     }
 
-    // MARK: Skill progress
+    /// Game mode or Free practice.
+    func setMode(_ mode: Progression.Mode) { changeProgression { $0.mode = mode } }
 
-    /// A handoff ended: show its scorecard, count it, and unlock what it earned.
+    /// Free practice: one technique to a level (any level; nothing is locked here).
+    func setFreeLevel(_ level: SkillLevel) {
+        if level.technique == .waveform { changeProgression { $0.waveform = level }; return }
+        changeProgression { $0.freeSetup.ladder.set(level) }
+    }
+
+    /// Free practice: an assist on or off.
+    func setFreeAssist(_ a: Assist, _ on: Bool) {
+        changeProgression { if on { $0.freeSetup.assists.insert(a) } else { $0.freeSetup.assists.remove(a) } }
+    }
+
+    /// For people who already DJ: every level open.
+    func passAllLevels() { changeProgression { $0.passAll() } }
+
+    /// Back to level 1 with nothing counted.
+    func resetLevels() { changeProgression { $0.reset() } }
+
+    /// Changes the progression, saves it, and applies the setup it gives: the engine's ladder
+    /// (which hands the sound over without a jump) and the controls shown.
+    private func changeProgression(_ change: (inout Progression) -> Void) {
+        let before = (progression.mode, progression.playing)
+        change(&progression)
+        saveProgression()
+        // Another level, or back to Game mode: its lesson starts from the top.
+        if before != (progression.mode, progression.playing) {
+            tracker = LessonTracker(steps: progression.level.steps, handoffs: handoffsScored)
+            lessonDone = 0
+        }
+        let ladder = progression.setup.ladder
+        if ladder != mix.ladder {
+            mix.setLadder(ladder)
+            owners.removeAll()   // the controls on the phones change; nobody holds the new ones yet
+        }
+        refresh()
+    }
+
+    /// A handoff began: remember whether its new track was the user's own pick and fits.
+    private func noteHandoffBegan() {
+        scoringContext = HandoffContext(ownPick: !pickedByAssist[mix.incoming], fits: incomingFits)
+    }
+
+    /// The incoming track's tempo is within 6% of the outgoing one's and its key blends (or is unknown).
+    private var incomingFits: Bool {
+        let out = mix.decks[mix.outgoing], inc = mix.decks[mix.incoming]
+        guard let ob = out.grid?.bpm, let ib = inc.grid?.bpm else { return false }
+        guard Self.tempoFit(ib, to: ob) <= 0.06 else { return false }
+        if let ka = out.key, let kb = inc.key { return MusicalKey.compatibility(ka, kb) <= 1 }
+        return true
+    }
+
+    /// Ticks off the lesson's steps from what's happening now; passes the basics when its
+    /// checklist is done.
+    private func observeLesson() {
+        guard progression.mode == .game else { return }
+        let inc = mix.incoming, toB = inc == 1
+        var o = LessonObservation()
+        o.anyLoaded = mix.decks.contains { $0.grid != nil }
+        o.anyPlaying = mix.decks.contains { $0.isPlaying }
+        o.outgoingPlaying = mix.decks[mix.outgoing].isPlaying
+        o.outgoingBeat = mix.outgoingBeat()
+        o.incomingPath = mix.decks[inc].grid != nil ? loadedPaths[inc] : nil
+        o.incomingOwnFittingPick = !pickedByAssist[inc] && incomingFits
+        o.incomingPlaying = mix.decks[inc].isPlaying
+        for b in Band.allCases { let x = mix.lanes[b] ?? 0; o.lanes[b] = toB ? x : 1 - x }
+        o.handoffs = handoffsScored
+        tracker.observe(o)
+        if lessonDone != tracker.done { lessonDone = tracker.done }
+        if tracker.complete, let outcome = progression.completeChecklist() {
+            saveProgression()
+            lastOutcome = outcome
+            if case .passed(let level, let next) = outcome { levelUp = (level, next) }
+        }
+    }
+
+    /// The level's lesson steps (for the lesson panel).
+    var lessonSteps: [LessonStep] { tracker.steps }
+
+    /// How far one tempo is from another, as a fraction, also trying half and double tempo.
+    static func tempoFit(_ bpm: Double, to ref: Double) -> Double {
+        guard ref > 0 else { return .infinity }
+        return [bpm, bpm * 2, bpm / 2].map { abs($0 - ref) / ref }.min() ?? .infinity
+    }
+
+    /// A handoff ended: show its scorecard, and count it towards the level.
     private func record(_ r: HandoffReport) {
-        newUnlocks = progress.record(r)
+        let outcome = progression.record(r, scoringContext ?? HandoffContext(ownPick: false, fits: false))
+        scoringContext = nil
+        handoffsScored += 1
+        observeLesson()   // ticks "finish"
+        // The next handoff is a new run of the lesson; the track just mixed out doesn't count as new.
+        tracker.restart(handoffs: handoffsScored, onDecks: Set(loadedPaths.compactMap { $0 }))
+        lessonDone = 0
         lastReport = r
-        saveProgress()
+        lastOutcome = outcome
+        if case .passed(let level, let next) = outcome { levelUp = (level, next) }
+        saveProgression()
     }
 
-    /// For people who already DJ: every control, without the handoffs. Turning it off locks
-    /// again whatever hasn't been earned, and steps back down from a locked level.
-    func setUnlockEverything(_ on: Bool) {
-        progress.unlockEverything = on
-        saveProgress()
-        if !progress.allows(mix.ladder.timing) { setLevel(.snap) }
-    }
-
-    private func saveProgress() {
-        UserDefaults.standard.set(progress.dictionary, forKey: SettingsKey.skillProgress)
+    private func saveProgression() {
+        UserDefaults.standard.set(progression.dictionary, forKey: SettingsKey.progression)
     }
 
     // MARK: Surfaces
@@ -512,14 +645,21 @@ final class AppModel: ObservableObject {
 
     private func tick() {
         mix.syncTick(interval: 1.0 / 30)
-        if scoring != mix.coach.active { scoring = mix.coach.active }
+        if scoring != mix.coach.active {
+            scoring = mix.coach.active
+            if scoring { noteHandoffBegan() }
+        }
+        observeLesson()
         let b = mix.outgoingBeat()
         if (b == nil) != (beat == nil) || b.map({ Int($0 * 4) }) != beat.map({ Int($0 * 4) }) { beat = b }
         // A finished deck stops on its own; keep the play state honest.
         for i in 0..<2 where decks[i].playing != mix.decks[i].isPlaying { refresh() }
         updateKeepAwake()
 
-        if pageCheckTicks % 60 == 0, let v = server?.pageVersion() { pageVersion = v }
+        if pageCheckTicks % 60 == 0 {
+            if let v = server?.pageVersion() { pageVersion = v }
+            refreshConnectURL()
+        }
         pageCheckTicks += 1
 
         let out = mix.decks[mix.outgoing], inc = mix.decks[mix.incoming]
@@ -542,6 +682,9 @@ final class AppModel: ObservableObject {
             "xfade": mix.crossfader,
             // The learning ladder: {"blend": "handoff" | "mixer", "timing": "snap" | "free", "tempo": "sync"}.
             "ladder": mix.ladder.dictionary,
+            // Game mode ("game", with its "level") or Free practice ("free").
+            "mode": progression.mode.rawValue,
+            "level": progression.playing,
         ]
         if let b { state["beat"] = b; state["bpm"] = out.playingBPM ?? 0 }
         if let start = mix.incomingStartBeat, let b, b < start { state["startsIn"] = start - b }

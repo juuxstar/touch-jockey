@@ -30,7 +30,7 @@ struct MixerPanel: View {
 
                         **Finishing**: stop or pause the old track and the one still playing becomes the **master**.
 
-                        **Double-click** any control to reset it. Want the handoff lanes back? **Settings → Your skills**.
+                        **Double-click** any control to reset it. Want the handoff lanes back? **Settings → Levels**.
                         """)
                     Text("\(m.decks[m.outgoing].name) master · \(m.decks[1 - m.outgoing].name) incoming")
                         .font(.tj(11, weight: .semibold)).foregroundColor(TJ.mute).lineLimit(1)
@@ -42,7 +42,7 @@ struct MixerPanel: View {
 
                         **Flick** swaps a band in one go. Use it on **LOW** for a clean bass swap.
 
-                        **Ready for more?** When you can blend a whole track without thinking about the lanes, move up to the full **mixer** in **Settings → Your skills**.
+                        **Ready for more?** When you can blend a whole track without thinking about the lanes, try the full **mixer** in **Settings → Levels → Free practice**. It becomes a Game mode level soon.
                         """)
                     Text("\(m.decks[m.outgoing].name) → \(m.decks[1 - m.outgoing].name)")
                         .font(.tj(11, weight: .semibold)).foregroundColor(TJ.mute).lineLimit(1)

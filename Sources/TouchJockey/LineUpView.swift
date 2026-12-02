@@ -8,16 +8,32 @@ import TJCore
 /// from its start to its end; the incoming track is drawn from where it will start. Drag the
 /// incoming track left or right to choose the outgoing bar it starts on (snapped to phrase
 /// lines): that sets `MixEngine.plannedEntry`, and the engine starts it there by itself.
-/// Dragged left of `MixEngine.earliestEntry`, it starts later in its own track instead.
-/// Until it's dragged, a dimmed suggestion shows four phrases before the outgoing track's end.
+/// It slides freely, as a whole, wherever the pointer takes it: past the outgoing track's end
+/// (it then comes in after that track has run out), or left of `MixEngine.earliestEntry` while
+/// the outgoing track plays, where it starts later in its own track instead (the part it skips
+/// is drawn grey). With both decks stopped, dragged to start before the outgoing track,
+/// it goes first: letting go swaps the roles (`MixEngine.swapRoles`) and plans the other track's
+/// entry on its bars.
+/// Until it's dragged, it's drawn dimmed: as a suggestion four phrases before the outgoing
+/// track's end while `suggest` is on (the start-suggestion assist), otherwise at the earliest
+/// spot it could start, for the user to place.
 /// Drag a stopped outgoing track's lane to move where it starts.
 struct LineUpView: View {
     let mix: MixEngine
+    var suggest = true
     /// While dragging the incoming track: the beats between the pointer and its beat 0, and
     /// the start spot it had when the drag began (a drag back gives it back).
     @State private var grab: Double?
     @State private var grabFrom: Double = 0
     @State private var dragging: Int?
+    /// While the waiting track is dragged to start before the outgoing one (both stopped): the
+    /// outgoing beat its beat 0 lines up with. Letting go makes it go first.
+    @State private var lead: Double?
+    /// While dragging the incoming track: the outgoing beat its beat 0 lines up with, so it's
+    /// drawn under the pointer even where it can't come in (it would be over by then).
+    @State private var dragZero: Double?
+    /// The axis is held still while dragging, so the view doesn't move under the pointer.
+    @State private var frozen: (lo: Double, hi: Double)?
 
     var body: some View {
         GeometryReader { geo in
@@ -30,7 +46,7 @@ struct LineUpView: View {
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { g in drag(g, size: geo.size) }
-                .onEnded { _ in grab = nil; dragging = nil })
+                .onEnded { _ in endDrag() })
         }
     }
 
@@ -43,10 +59,18 @@ struct LineUpView: View {
     }
 
     /// From the outgoing track's first sound to 16 bars after it ends, so the incoming track
-    /// can be seen carrying on.
+    /// can be seen carrying on, widened to take in where the incoming track was put. With both
+    /// decks stopped, 16 bars more on the left, so the waiting track can be dragged to start first.
     private func axis(_ width: CGFloat) -> Axis? {
+        if let f = frozen { return Axis(lo: f.lo, hi: f.hi, width: width) }
         guard let g = mix.decks[mix.outgoing].grid else { return nil }
-        return Axis(lo: g.beat(atSeconds: 0), hi: g.beat(atSeconds: g.duration) + 64, width: width)
+        let stopped = mix.decks.allSatisfy { !$0.isPlaying }
+        var lo = g.beat(atSeconds: 0), hi = g.beat(atSeconds: g.duration)
+        if let a = alignment(), a.kind != .playing {
+            lo = min(lo, a.zero + a.from)
+            hi = max(hi, a.entry)
+        }
+        return Axis(lo: lo - (stopped ? 64 : 0), hi: hi + 64, width: width)
     }
 
     private func laneRect(_ deck: Int, _ size: CGSize) -> CGRect {
@@ -56,7 +80,7 @@ struct LineUpView: View {
 
     /// The incoming track's alignment: the outgoing beat it starts on, the outgoing beat its
     /// beat 0 lines up with, the beat it plays from, and whether that's real, planned or only suggested.
-    private enum Kind { case playing, planned, suggested }
+    private enum Kind { case playing, planned, suggested, unplaced, first, over }
     private func alignment() -> (entry: Double, zero: Double, from: Double, kind: Kind)? {
         let out = mix.decks[mix.outgoing], inc = mix.decks[mix.incoming]
         guard out.grid != nil, inc.grid != nil else { return nil }
@@ -67,10 +91,16 @@ struct LineUpView: View {
             let zero = out.shownBeat - ib
             return (mix.incomingStartBeat ?? zero + from, zero, from, .playing)
         }
+        if let z = lead { return (out.parkedBeat, z, grabFrom, .first) }   // goes first; the line is where the other comes in
         let from = max(0, inc.parkedBeat.rounded())
+        if let z = dragZero {
+            // Dragged where it would be over before it could come in: drawn there, no plan.
+            guard let p = mix.plannedEntry else { return (z + from, z, from, .over) }
+            return (p, z, from, .planned)
+        }
         if let p = mix.plannedEntry { return (p, p - from, from, .planned) }
-        guard let s = mix.suggestedEntry else { return nil }
-        return (s, s - from, from, .suggested)
+        guard let s = suggest ? mix.suggestedEntry : mix.earliestEntry else { return nil }
+        return (s, s - from, from, suggest ? .suggested : .unplaced)
     }
 
     // MARK: Dragging
@@ -84,29 +114,59 @@ struct LineUpView: View {
             if inIncoming, let a = alignment(), a.kind != .playing {
                 grab = ax.beat(g.startLocation.x) - a.zero
                 grabFrom = a.from
+                frozen = (ax.lo, ax.hi)
             }
         }
         if dragging == mix.incoming {
-            // The incoming track slides as a whole, its phrase lines on the outgoing track's.
-            // It can't start before `earliest` (that part of the outgoing track has played, or
-            // comes before where it starts), so dragged further left it starts later in its own
-            // track instead: the part that would have played already is skipped.
+            // The incoming track slides as a whole, its phrase lines on the outgoing track's,
+            // wherever the pointer takes it. Past the outgoing track's end it comes in after that
+            // track has run out (the engine counts its beats on). It can't start before
+            // `earliest` (that part of the outgoing track has played), so dragged further left it
+            // starts later in its own track instead: the part that would have played is skipped.
             let inc = mix.decks[mix.incoming]
             guard let grab, !inc.isPlaying, let ig = inc.grid, let earliest = mix.earliestEntry else { return }
-            let latest = max(earliest, floor((outEnd - 1) / 32) * 32)
             let incEnd = ig.beat(atSeconds: ig.duration)
             let zero = ((ax.beat(g.location.x) - grab) / 32).rounded() * 32
-            var from = grabFrom
-            if zero + from < earliest { from = ((earliest - zero) / 32).rounded(.up) * 32 }
-            guard from < incEnd - 32 else { return }          // keep at least a phrase of it
-            let entry = min(zero + from, latest)
+            dragZero = zero
+            // Both stopped, and it would start before the outgoing track: it goes first instead.
+            let outStart = mix.decks[mix.outgoing].parkedBeat
+            if !mix.decks[mix.outgoing].isPlaying, zero + grabFrom < outStart - 0.01 {
+                if mix.plannedEntry != nil { mix.planIncoming(atBeat: nil) }
+                if abs(grabFrom - inc.parkedBeat) > 0.01 { mix.seek(deck: mix.incoming, toBeat: grabFrom) }
+                lead = zero
+                return
+            }
+            lead = nil
+            let from = max(grabFrom, earliest - zero)
+            // Over before it could come in: nothing to plan, but it's still drawn where it is.
+            guard from < incEnd - 4 else {
+                if mix.plannedEntry != nil { mix.planIncoming(atBeat: nil) }
+                if abs(grabFrom - inc.parkedBeat) > 0.01 { mix.seek(deck: mix.incoming, toBeat: grabFrom) }
+                return
+            }
             if abs(from - inc.parkedBeat) > 0.01 { mix.seek(deck: mix.incoming, toBeat: from) }
-            mix.planIncoming(atBeat: entry)
+            mix.planIncoming(atBeat: zero + from)
         } else if !mix.decks[mix.outgoing].isPlaying {
             // A stopped outgoing track: move where it starts, to a phrase line.
             let phrase = (ax.beat(g.location.x) / 32).rounded() * 32
             mix.seek(deck: mix.outgoing, toBeat: min(max(0, phrase), max(0, floor((outEnd - 1) / 32) * 32)))
         }
+    }
+
+    /// Letting go. A track dragged to go first swaps roles with the outgoing one, which is then
+    /// planned to come in where it was lined up.
+    private func endDrag() {
+        if let z = lead {
+            let otherStart = mix.decks[mix.outgoing].parkedBeat
+            mix.swapRoles()
+            // The old outgoing track starts on the new one's beat (its start − z).
+            mix.planIncoming(atBeat: otherStart - z)
+        }
+        lead = nil
+        dragZero = nil
+        frozen = nil
+        grab = nil
+        dragging = nil
     }
 
     // MARK: Drawing
@@ -145,17 +205,25 @@ struct LineUpView: View {
         // The incoming track, from where it starts.
         if let a = alignment() {
             let from = a.kind == .playing ? -Double.infinity : a.from
-            waveform(ctx, deck: inc, color: TJ.deck(mix.incoming), rect: incRect, ax: ax,
-                     opacity: a.kind == .suggested ? 0.45 : 1) { ob in
+            let faint = a.kind == .suggested || a.kind == .unplaced || a.kind == .over
+            // The part it skips (before where it starts playing), grey, so it reads as one track
+            // and can be lined up by its shape while dragging.
+            if a.kind != .playing {
+                waveform(ctx, deck: inc, color: TJ.mute, rect: incRect, ax: ax, opacity: 0.75) { ob in
+                    let ib = ob - a.zero
+                    return ib < from || a.kind == .over ? ib : nil
+                }
+            }
+            waveform(ctx, deck: inc, color: TJ.deck(mix.incoming), rect: incRect, ax: ax, opacity: faint ? 0.45 : 1) { ob in
                 let ib = ob - a.zero
-                return ib >= from ? ib : nil
+                return ib >= from && a.kind != .over ? ib : nil
             }
             lettered(ctx, inc, TJ.deck(mix.incoming), incRect)
 
             // Where it starts: a gold line down both lanes, and what it means.
             let x = ax.x(a.entry)
             let line = Path(CGRect(x: x - 1, y: 0, width: 2, height: size.height))
-            if a.kind == .suggested {
+            if a.kind == .suggested || a.kind == .unplaced || a.kind == .over {
                 var dashed = Path()
                 dashed.move(to: CGPoint(x: x, y: 0)); dashed.addLine(to: CGPoint(x: x, y: size.height))
                 ctx.stroke(dashed, with: .color(TJ.gold.opacity(0.8)), style: StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
@@ -166,6 +234,9 @@ struct LineUpView: View {
             let text: String
             switch a.kind {
             case .suggested: text = "DRAG \(inc.name) TO CHOOSE WHERE IT STARTS"
+            case .unplaced: text = "DRAG \(inc.name) TO WHERE IT SHOULD START"
+            case .first: text = "\(inc.name) GOES FIRST · \(out.name) COMES IN ON ITS BAR \(Int(floor((a.entry - a.zero) / 4)) + 1)"
+            case .over: text = "\(inc.name) WOULD BE OVER BY THEN"
             case .planned: text = "\(inc.name) STARTS ON \(out.name)'S BAR \(bar)"
             case .playing: text = "\(inc.name) CAME IN ON \(out.name)'S BAR \(bar)"
             }

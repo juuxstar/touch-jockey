@@ -15,7 +15,11 @@ public struct LibraryTrack: Codable, Identifiable, Hashable {
     public var bpmConfidence: Double?
     /// Camelot key, for example "8A".
     public var key: String?
+    /// From the file's genre tag ("House", "Techno"), if it has one.
+    public var genre: String?
     public var modified: Date
+    /// Which `LibraryStore.tagsVersion` read the tags; older entries are read again.
+    public var tagsVersion: Int?
 
     public var url: URL { URL(fileURLWithPath: path) }
 }
@@ -25,6 +29,8 @@ public struct LibraryTrack: Codable, Identifiable, Hashable {
 /// The cache (tags plus analysed BPM, keyed by path and modification date) lives in
 /// `~/Library/Application Support/TouchJockey/library-v2.json`.
 public final class LibraryStore {
+    /// Bump when `readTags` reads more fields, so cached tracks get them on the next scan.
+    public static let tagsVersion = 2
     public static let audioExtensions: Set<String> = ["mp3", "m4a", "aac", "flac", "wav", "aif", "aiff", "caf", "alac"]
 
     public private(set) var tracks: [LibraryTrack] = []
@@ -58,10 +64,11 @@ public final class LibraryStore {
             guard Self.audioExtensions.contains(url.pathExtension.lowercased()),
                   let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else { continue }
             let modified = values.contentModificationDate ?? .distantPast
-            if let known = byPath[url.path], known.modified == modified {
+            if let known = byPath[url.path], known.modified == modified, known.tagsVersion == Self.tagsVersion {
                 found.append(known)
             } else {
                 var t = Self.readTags(url, modified: modified)
+                // The same file with only its tags read again: keep its analysis.
                 if let known = byPath[url.path], known.modified == modified { t.bpm = known.bpm; t.bpmConfidence = known.bpmConfidence; t.key = known.key }
                 found.append(t)
             }
@@ -130,6 +137,23 @@ public final class LibraryStore {
             bpm: nil,
             bpmConfidence: nil,
             key: nil,
-            modified: modified)
+            genre: genre(asset),
+            modified: modified,
+            tagsVersion: tagsVersion)
+    }
+
+    /// The genre tag, from ID3 (mp3), Vorbis comments (flac) or iTunes atoms (m4a). ID3v1-style
+    /// number codes such as "(13)" are dropped, and only the first of several genres is kept.
+    static func genre(_ asset: AVAsset) -> String? {
+        for item in asset.metadata {
+            let id = item.identifier?.rawValue.lowercased() ?? ""
+            guard id.hasSuffix("/tcon") || id.hasSuffix("/genre") || id.hasSuffix("%a9gen"),
+                  var g = item.stringValue else { continue }
+            g = g.replacingOccurrences(of: #"^\(\d+\)"#, with: "", options: .regularExpression)
+            g = g.split(whereSeparator: { $0 == ";" || $0 == "\0" }).first.map(String.init) ?? ""
+            g = g.trimmingCharacters(in: .whitespaces)
+            if !g.isEmpty, Int(g) == nil { return g }
+        }
+        return nil
     }
 }

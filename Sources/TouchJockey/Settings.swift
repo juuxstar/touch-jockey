@@ -18,8 +18,10 @@ enum SettingsKey {
     static let timelineBars = "timelineBars"
     /// Whether the timeline panel shows the line-up view instead of the scrolling timeline.
     static let timelineLineUp = "timelineLineUp"
-    /// Clean handoffs and unlocks, as `SkillProgress.dictionary`.
+    /// From before Game mode: clean handoffs and unlocks. Read once, to migrate.
     static let skillProgress = "skillProgress"
+    /// Game mode and Free practice, as `Progression.dictionary`.
+    static let progression = "progression"
     /// Output devices, by Core Audio UID: the speakers (absent = the system default) and the
     /// headphones (absent = none).
     static let speakersDevice = "speakersDevice"
@@ -41,7 +43,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .connect: return "Connect a phone"
-        case .skills: return "Your skills"
+        case .skills: return "Levels"
         case .display: return "Display"
         case .library: return "Library"
         case .playback: return "Playback"
@@ -177,11 +179,13 @@ struct SettingsView: View {
             Any number can connect at once. **Touch ownership** stops two fingers on different devices fighting over the same lane.
             """
         case .skills: return """
-            **Your skills**: Touch Jockey starts you on simpler controls, and swaps each one for the real thing once you've got the hang of it.
+            **Game mode**: Touch Jockey teaches DJing one level at a time. Each level teaches one skill and has a goal, a number of **clean handoffs** (every scorecard check passed). Pass it and the next level opens: it takes away a helper you no longer need, or adds a real DJ control.
 
-            Each **technique** has its own ladder. **Click a level** to move to it. You can step up or down at any time, even in the middle of a mix: the sound carries over.
+            Only your **highest level** counts. You can **replay** an earlier one, helpers and all, whenever you like.
 
-            Some levels and controls are **locked** until you've shown the skill before them: each **clean handoff** (every check on the scorecard passed) counts towards the next unlock.
+            **Free practice**: set everything up yourself, every control and every helper, with nothing locked. Handoffs here are scored but don't count towards levels.
+
+            You can switch at any time, even in the middle of a mix: the sound carries over.
             """
         case .display: return """
             **Text size** scales every label and button in Touch Jockey.
@@ -234,13 +238,39 @@ struct SettingsView: View {
                         }
                         .tjButton(TJ.mint)
                     }
+                    if let ip = m.connectIPURL {
+                        HStack(spacing: 4) {
+                            Text("Can't find it by name? Use the number address:").font(.tj(12)).foregroundColor(TJ.mute)
+                            Text(ip).font(.tj(12, weight: .semibold)).foregroundColor(TJ.mute).textSelection(.enabled).lineLimit(1)
+                        }
+                        .tip("**Number address**: this Mac's IP address on the network. Use it only where the name doesn't work. A home-screen app added from it stops working when the Mac's IP changes.")
+                    }
                 } else {
                     Text("No network address found. Connect this Mac to Wi-Fi.").font(.tj(13)).foregroundColor(TJ.mute)
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    step(1, "Join the same Wi-Fi network as this Mac.")
+                    HStack(alignment: .top, spacing: 6) {
+                        step(1, "Join the same Wi-Fi network as this Mac. On public Wi-Fi, use the phone's hotspot instead.")
+                        InfoTip("""
+                            **Phone can't connect?** Public Wi-Fi (cafés, hotels, airports, offices) often blocks devices from reaching each other. The phone gets the internet but not this Mac.
+
+                            **Use your phone's hotspot instead:**
+                            1. On the phone, turn on **Personal Hotspot** (Android: **Hotspot**).
+                            2. On this Mac, join the phone's network from the Wi-Fi menu. A USB cable works too.
+                            3. Open Touch Jockey on the phone again. If it can't find the Mac by name, type the **number address** shown under the code into Safari.
+
+                            It uses no mobile data for DJing. Only what the Mac downloads from the internet counts.
+                            """)
+                    }
                     step(2, "Scan the code with the camera, or type the address into the browser.")
-                    step(3, "On iPhone: in Safari tap Share, then Add to Home Screen. Open it from the icon for full screen.")
+                    HStack(alignment: .top, spacing: 6) {
+                        step(3, "On iPhone: in Safari tap Share, then Add to Home Screen. Open it from the icon for full screen.")
+                        InfoTip("""
+                            **The address is this Mac's name**, not its number (IP address). The home-screen icon remembers the address it was added from, and a Mac's number changes from network to network. Added from the name, it finds this Mac wherever it is.
+
+                            **Added it before from a number** (such as 192.168.…)? Delete that icon and add it again from this code, once.
+                            """)
+                    }
                     step(4, "Hold the phone upright or sideways: the controls fit either way.")
                 }
                 Label(m.surfaces == 1 ? "1 connected now" : "\(m.surfaces) connected now",
@@ -280,68 +310,140 @@ struct SettingsView: View {
         .padding(.top, 4)
     }
 
+    @State private var confirmReset = false
+
     private var skills: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            unlocks
-            ForEach(Technique.allCases, id: \.self) { t in
+        let g = m.progression
+        return VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 6) {
+                Button("Game mode") { m.setMode(.game) }.tjButton(TJ.gold, filled: g.mode == .game)
+                    .tip("**Game mode**: one level at a time, each with a goal. Passing it opens the next.")
+                Button("Free practice") { m.setMode(.free) }.tjButton(TJ.sky, filled: g.mode == .free)
+                    .tip("**Free practice**: choose every control and helper yourself. Handoffs don't count towards levels.")
+            }
+            if g.mode == .game {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(t.title).font(.tj(13, weight: .semibold))
-                    ForEach(t.levels, id: \.self) { level in levelRow(level) }
+                    ForEach(GameLevel.all, id: \.number) { levelCard($0) }
+                    ForEach(GameLevel.comingLater, id: \.self) { title in
+                        HStack(spacing: 10) {
+                            Image(systemName: "hourglass").font(.tj(10, weight: .bold)).foregroundColor(TJ.mute)
+                                .frame(width: 20 * s, height: 20 * s)
+                            Text(title).font(.tj(12.5, weight: .semibold)).foregroundColor(TJ.mute)
+                            Text("coming later").font(.tj(11.5)).foregroundColor(TJ.mute)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                    }
                 }
-            }
-        }
-    }
-
-    /// Clean handoffs so far, what each unlock needs, and the way out for people who already DJ.
-    private var unlocks: some View {
-        let p = m.progress
-        return VStack(alignment: .leading, spacing: 6) {
-            Text("Unlocks").font(.tj(13, weight: .semibold))
-            Text("\(p.cleanHandoffs) clean \(p.cleanHandoffs == 1 ? "handoff" : "handoffs") so far, out of \(p.handoffs).")
-                .font(.tj(12)).foregroundColor(TJ.mute).monospacedDigit()
-            ForEach(SkillProgress.Unlock.allCases, id: \.self) { u in
                 HStack(spacing: 8) {
-                    Image(systemName: p.isUnlocked(u) ? "lock.open.fill" : "lock.fill")
-                        .foregroundColor(p.isUnlocked(u) ? TJ.mint : TJ.mute).frame(width: 18)
-                    Text(u.title.prefix(1).uppercased() + u.title.dropFirst()).font(.tj(12.5, weight: .semibold))
-                    Text(p.isUnlocked(u) ? "unlocked" : "after \(u.cleanHandoffsNeeded) clean handoffs")
-                        .font(.tj(12)).foregroundColor(TJ.mute)
+                    if !g.finished {
+                        Button("I already DJ: open every level") { m.passAllLevels() }.tjButton(TJ.mute)
+                            .tip("**Open every level** without the handoffs, so you can play any of them.")
+                    }
+                    Button("Start over") { confirmReset = true }.tjButton(TJ.mute)
+                        .tip("**Start over** at level 1, with nothing counted. You'll be asked first.")
+                        .confirmationDialog("Start over at level 1?", isPresented: $confirmReset) {
+                            Button("Start over", role: .destructive) { m.resetLevels() }
+                        } message: {
+                            Text("Every level you've opened closes again, and the handoffs you've counted are cleared. Free practice keeps its setup.")
+                        }
+                }
+            } else {
+                Text("Set it up your way. Nothing is locked, and handoffs don't count towards levels.")
+                    .font(.tj(12)).foregroundColor(TJ.mute)
+                ForEach(Technique.allCases.filter { $0 != .waveform }, id: \.self) { t in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(t.title).font(.tj(13, weight: .semibold))
+                        ForEach(t.levels, id: \.self) { level in levelRow(level) }
+                    }
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Helpers").font(.tj(13, weight: .semibold))
+                    ForEach(Assist.allCases, id: \.self) { a in
+                        Toggle(isOn: Binding(get: { g.freeSetup.has(a) }, set: { m.setFreeAssist(a, $0) })) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(a.title).font(.tj(12.5, weight: .semibold))
+                                Text(a.line).font(.tj(11.5)).foregroundColor(TJ.mute)
+                            }
+                        }
+                        .toggleStyle(.checkbox)
+                    }
                 }
             }
-            Toggle(isOn: Binding(get: { m.progress.unlockEverything }, set: { m.setUnlockEverything($0) })) {
-                Text("I already DJ: unlock everything").font(.tj(12.5))
+            // A display choice, not a skill: the same in both modes.
+            VStack(alignment: .leading, spacing: 6) {
+                Text(Technique.waveform.title).font(.tj(13, weight: .semibold))
+                ForEach(Technique.waveform.levels, id: \.self) { level in levelRow(level) }
             }
-            .toggleStyle(.checkbox)
-            .tip("**Unlock everything**: every control and level, without the practice handoffs. Turn it off to earn them again; what you've already earned stays unlocked.")
         }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.03)))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
     }
 
-    /// One rung of a ladder: click to move to it. The current level is highlighted.
+    /// One Game mode level: passed, being played, open, or locked, with its goal and what it changes.
+    private func levelCard(_ lv: GameLevel) -> some View {
+        let g = m.progression
+        let open = lv.number <= g.reached
+        let playing = g.mode == .game && g.playing == lv.number
+        let passed = g.passed(lv.number)
+        let color = !open ? TJ.mute : passed ? TJ.mint : TJ.gold
+        let ch = lv.changes
+        let changeLine = [ch.added.isEmpty && ch.ladder.isEmpty ? nil : "New: " + (ch.ladder.map(\.title) + ch.added.map(\.title)).joined(separator: ", "),
+                          ch.removed.isEmpty ? nil : "Gone: " + ch.removed.map(\.title).joined(separator: ", ")]
+            .compactMap { $0 }.joined(separator: " · ")
+        let status = passed ? "Passed"
+            : !open ? "Locked: pass level \(lv.number - 1) first"
+            : lv.goal.isChecklist ? "Do every step of its lesson"
+            : "\(g.count(lv.number)) of \(lv.goal.handoffs) · " + lv.goalLine
+        return HStack(spacing: 8) {
+            HStack(spacing: 10) {
+                Group {
+                    if passed { Image(systemName: "checkmark").font(.tj(11, weight: .heavy)) }
+                    else if !open { Image(systemName: "lock.fill").font(.tj(10, weight: .bold)) }
+                    else { Text("\(lv.number)").font(.tj(11, weight: .heavy)) }
+                }
+                .foregroundColor(playing ? .black : color)
+                .frame(width: 20 * s, height: 20 * s)
+                .background(RoundedRectangle(cornerRadius: 4).fill(playing ? color : .clear))
+                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(color, lineWidth: 1.5))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Level \(lv.number) · \(lv.title)").font(.tj(12.5, weight: .semibold))
+                        .foregroundColor(playing ? color : open ? .white : TJ.mute)
+                    Text(status).font(.tj(11.5)).foregroundColor(TJ.mute).lineLimit(1).minimumScaleFactor(0.85)
+                    if !changeLine.isEmpty {
+                        Text(changeLine).font(.tj(11.5)).foregroundColor(open ? TJ.lav : TJ.mute).lineLimit(1).minimumScaleFactor(0.85)
+                    }
+                }
+                Spacer(minLength: 0)
+                if playing {
+                    Text("PLAYING").font(.tj(10, weight: .heavy)).tracking(1).foregroundColor(color)
+                } else if open {
+                    Button("Play") { m.startLevel(lv.number) }.tjButton(color)
+                        .tip(lv.number < g.reached ? "**Replay** this level, with its helpers. It won't count: only level \(g.reached) does."
+                                                   : "**Play** this level. Its handoffs count towards passing it.")
+                }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 6).fill(playing ? color.opacity(0.12) : Color.white.opacity(0.03)))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(playing ? color : Color.white.opacity(0.1), lineWidth: playing ? 2 : 1))
+            InfoTip(lv.help)
+        }
+    }
+
+    /// One rung of a ladder (Free practice, or the waveform style): click to move to it.
+    /// The current level is highlighted. Nothing is locked here.
     private func levelRow(_ level: SkillLevel) -> some View {
         let on = m.ladder[level.technique] == level
-        let locked = !m.progress.allows(level)
-        let color = locked ? TJ.mute : SettingsSection.skills.color
-        let lockLine: String? = SkillProgress.unlock(for: level).map { u in
-            let left = max(0, u.cleanHandoffsNeeded - m.progress.cleanHandoffs)
-            return "Locked: \(left) more clean \(left == 1 ? "handoff" : "handoffs") to unlock."
-        }
+        let color = SettingsSection.skills.color
         return HStack(spacing: 8) {
-            Button { m.setLevel(level) } label: {
+            Button { m.setFreeLevel(level) } label: {
                 HStack(spacing: 10) {
-                    Group {
-                        if locked { Image(systemName: "lock.fill").font(.tj(10, weight: .bold)) }
-                        else { Text("\(level.rung + 1)").font(.tj(11, weight: .heavy)) }
-                    }
+                    Text("\(level.rung + 1)").font(.tj(11, weight: .heavy))
                     .foregroundColor(on ? .black : color)
                         .frame(width: 20 * s, height: 20 * s)
                         .background(RoundedRectangle(cornerRadius: 4).fill(on ? color : .clear))
                         .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(color, lineWidth: 1.5))
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(level.title).font(.tj(12.5, weight: .semibold)).foregroundColor(on ? color : locked ? TJ.mute : .white)
-                        Text(locked ? (lockLine ?? level.line) : level.line)
+                        Text(level.title).font(.tj(12.5, weight: .semibold)).foregroundColor(on ? color : .white)
+                        Text(level.line)
                             .font(.tj(11.5)).foregroundColor(TJ.mute).lineLimit(1).minimumScaleFactor(0.85)
                     }
                     Spacer(minLength: 0)
@@ -352,8 +454,7 @@ struct SettingsView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(locked)
-            .modifier(OptionalTip(text: on ? nil : locked ? "**Locked**: do clean handoffs to unlock it (the scorecard after each handoff shows which checks passed), or tick **I already DJ: unlock everything** above." : level.switchTip))
+            .modifier(OptionalTip(text: on ? nil : level.switchTip))
             InfoTip(level.help)
         }
     }
@@ -648,6 +749,79 @@ extension SkillLevel {
         case .handoff: return "**Back to the handoff lanes**: the Mixer panel and the phone switch to the lanes right away. The sound carries over; the EQ and faders reset."
         case .mixer: return "**Move up to the mixer**: the Mixer panel and the phone switch to EQ and faders right away. The sound carries over."
         default: return nil
+        }
+    }
+}
+
+extension Assist {
+    var title: String {
+        switch self {
+        case .cueMatch: return "Cue a match"
+        case .libraryHints: return "Library colours"
+        case .startSuggestion: return "Suggested start"
+        case .cueButtons: return "CUE buttons"
+        }
+    }
+
+    var line: String {
+        switch self {
+        case .cueMatch: return "A button that loads a track that blends with the playing one."
+        case .libraryHints: return "Fit and key colours show which tracks suit the playing one."
+        case .startSuggestion: return "The line-up view suggests where the next track comes in."
+        case .cueButtons: return "Set your own cue points, and preview from them."
+        }
+    }
+}
+
+extension GameLevel {
+    /// The goal's unit in words: "clean handoffs" plus any condition.
+    var goalLine: String {
+        "clean handoffs" + (goal.ownFittingPick ? " with tracks you pick that fit" : "")
+    }
+
+    /// The whole goal: "3 clean handoffs", or the checklist.
+    var goalText: String {
+        goal.isChecklist ? "every step of its lesson, once" : "\(goal.handoffs) \(goalLine)"
+    }
+
+    /// What the level teaches and how to pass it, for its ⓘ help.
+    var help: String {
+        let pass = goal.isChecklist ? "**To pass**: do every step of the lesson once."
+            : "**To pass**: \(goal.handoffs) \(goalLine) (every check on the scorecard passed)."
+        switch number {
+        case 0: return """
+            **Level 0: The basics**. Load and play a track, count along through a **phrase** (8 bars of 4 beats), then start a second track on the next phrase line with **Next phrase**.
+
+            The steps tick off by themselves as you do them.
+
+            \(pass)
+            """
+        case 1: return """
+            **Level 1: First handoff**. Start the next track with **Next phrase**, slide the **highs** and **mids** across, then flick the **bass** over on a phrase line. Bass swaps snap to the next bar for you.
+
+            Every helper is on, including **Cue a match**, which finds the next track for you.
+
+            \(pass)
+            """
+        case 2: return """
+            **Level 2: Choose the next track**. **Cue a match** is gone: pick the next track from the library yourself. A green **Fit** dot and a green or gold **Key** mean it suits the playing track.
+
+            A track that Go practice or Cue a match chose doesn't count.
+
+            \(pass)
+            """
+        case 3: return """
+            **Level 3: Time it yourself**. Bass swaps now land **the moment you flick**, not on the next bar: count the bars along with the music and flick on the ONE of a phrase.
+
+            You also get the **CUE** buttons, to set your own starting points.
+
+            \(pass)
+            """
+        default: return """
+            **Level 4: Read the keys**. The library no longer colours **tempo** and **key** for you, and the line-up view no longer suggests a start spot. Read the **BPM** and **Camelot key** yourself: within about 6% on tempo, and the same number, one step either side, or the same number with the other letter.
+
+            \(pass)
+            """
         }
     }
 }
