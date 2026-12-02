@@ -402,9 +402,16 @@ struct LibraryView: View {
 
     // MARK: Fit
 
+    /// The deck Fit and Key compare with: the newest track playing. Once the incoming track has
+    /// started, the next pick follows it, not the track on its way out.
+    private var referenceDeck: Int {
+        let incoming = 1 - m.outgoing
+        return m.decks[incoming].playing ? incoming : m.outgoing
+    }
+
     /// How far a track's tempo is from the playing track's, as a fraction (nearest of its tempo, half and double).
     private func fitRatio(_ bpm: Double?) -> Double? {
-        guard hints, let bpm, let ref = m.decks[m.outgoing].bpm, ref > 0 else { return nil }
+        guard hints, let bpm, let ref = m.decks[referenceDeck].bpm, ref > 0 else { return nil }
         return AppModel.tempoFit(bpm, to: ref)
     }
 
@@ -412,7 +419,7 @@ struct LibraryView: View {
     /// gold = two steps away (use with care), red = clashes.
     private func keyColor(_ key: String?) -> Color {
         guard let key else { return TJ.mute }
-        guard hints, let playing = m.decks[m.outgoing].key else { return .primary }
+        guard hints, let playing = m.decks[referenceDeck].key else { return .primary }
         switch MusicalKey.compatibility(key, playing) {
         case 0: return TJ.mint
         case 1: return TJ.gold
