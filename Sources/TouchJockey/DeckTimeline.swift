@@ -40,15 +40,25 @@ struct DeckTimeline: View {
                     .onEnded { _ in
                         if let i = dragDeck, slide == nil {
                             let unit = snapBeats
-                            mix.seek(deck: i, toBeat: (mix.decks[i].parkedBeat / unit).rounded() * unit)
+                            // Moved less than half a snap step: a click that wobbled, not a jog. Put
+                            // the deck back where it was, rather than on the nearest beat, bar or phrase.
+                            if abs(mix.decks[i].parkedBeat - dragFromBeat) < unit / 2 {
+                                mix.seek(deck: i, toBeat: dragFromBeat)
+                            } else {
+                                mix.seek(deck: i, toBeat: (mix.decks[i].parkedBeat / unit).rounded() * unit)
+                            }
                         }
                         dragDeck = nil
                         slide = nil
                     })
-                // Clicking cues the incoming track at the next phrase (when it isn't playing yet).
+                // Clicking cues the incoming track at the next phrase (when it isn't playing yet and
+                // has no plan). A planned track already starts by itself where it's drawn; cueing it
+                // would drop the plan and pull it forward to the next phrase.
                 .onTapGesture {
                     let inc = mix.decks[mix.incoming]
-                    if inc.grid != nil, !inc.isPlaying, mix.decks[mix.outgoing].isPlaying { mix.cueIncoming(every: 32) }
+                    if inc.grid != nil, !inc.isPlaying, mix.plannedEntry == nil, mix.decks[mix.outgoing].isPlaying {
+                        mix.cueIncoming(every: 32)
+                    }
                 }
             }
         }
@@ -88,6 +98,13 @@ struct DeckTimeline: View {
         let inc = mix.decks[mix.incoming]
         guard !inc.isPlaying, let ig = inc.grid, let earliest = mix.earliestEntry else { return }
         let unit = max(1, snapBeats)
+        // Less than half a snap step from where it started: leave it exactly as it was, so a
+        // click that wobbles doesn't jump it to the nearest beat, bar or phrase line.
+        if abs(beats) < unit / 2 {
+            if abs(dragFromBeat - inc.parkedBeat) > 0.001 { mix.seek(deck: mix.incoming, toBeat: dragFromBeat) }
+            if s.planned { mix.planIncoming(atBeat: s.zero + s.from) } else if mix.plannedEntry != nil { mix.planIncoming(atBeat: nil) }
+            return
+        }
         let zero = ((s.zero + beats) / unit).rounded() * unit
         var from = s.from
         if zero + from < earliest - 0.01 { from = (earliest - zero - 0.01).rounded(.up) }
